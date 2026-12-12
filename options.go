@@ -32,7 +32,10 @@ func WithFilter[T any](predicate func(T) bool) SubscriptionOption {
 }
 
 // WhenComplete configures a callback for when a completed type's history is
-// drained by this subscription. A nil callback panics synchronously.
+// drained by this subscription, including late replay and filtered-out entries.
+// It runs once on the subscription's worker, after message callbacks return and
+// their errors are cleared. Cancellation suppresses it unless already admitted.
+// A nil callback panics synchronously.
 func WhenComplete(callback func()) SubscriptionOption {
 	if callback == nil {
 		panic("blackboard: nil subscription completion callback")

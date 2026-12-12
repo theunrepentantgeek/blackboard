@@ -114,3 +114,20 @@ func TestOptionsUseIndependentConfigs(t *testing.T) {
 		g.Expect(last).To(Equal([]int{1}))
 	})
 }
+
+func TestWhenCompleteLastOptionWins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		first, last := 0, 0
+		sub := b.Subscribe(func(int) error { return nil },
+			WhenComplete(func() { first++ }),
+			WhenComplete(func() { last++ }))
+		defer sub.Cancel()
+		b.Complete[int]()
+		b.Complete[int]()
+		synctest.Wait()
+		g.Expect(first).To(BeZero())
+		g.Expect(last).To(Equal(1))
+	})
+}

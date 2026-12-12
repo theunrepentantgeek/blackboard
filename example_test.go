@@ -12,7 +12,9 @@ func ExampleBlackboard_Subscribe() {
 	type Clue struct{ Description string }
 
 	investigation := blackboard.NewBlackBoard()
-	investigation.Post(Clue{Description: "A fingerprint was found"})
+	if err := investigation.Post(Clue{Description: "A fingerprint was found"}); err != nil {
+		panic(err)
+	}
 
 	ready, processed := make(chan struct{}), make(chan struct{})
 	var participant blackboard.Subscription
@@ -53,8 +55,12 @@ func ExampleBlackboard_Subscribe_filter() {
 
 func ExampleSubscription_ClearError() {
 	investigation := blackboard.NewBlackBoard()
-	investigation.Post(1)
-	investigation.Post(2)
+	if err := investigation.Post(1); err != nil {
+		panic(err)
+	}
+	if err := investigation.Post(2); err != nil {
+		panic(err)
+	}
 	processed := make(chan struct{})
 	participant := investigation.Subscribe(func(value int) error {
 		if value == 1 {
@@ -78,4 +84,28 @@ func ExampleSubscription_ClearError() {
 	// Output:
 	// cannot process 1
 	// processed 2
+}
+
+func ExampleBlackboard_Complete() {
+	investigation := blackboard.NewBlackBoard()
+	results := make(chan int)
+	participant := investigation.Subscribe(func(value int) error {
+		results <- value * 2
+		return nil
+	}, blackboard.WhenComplete(func() { close(results) }))
+	defer participant.Cancel()
+
+	for _, value := range []int{1, 2} {
+		if err := investigation.Post(value); err != nil {
+			panic(err)
+		}
+	}
+	investigation.Complete[int]()
+	for result := range results {
+		fmt.Println(result)
+	}
+
+	// Output:
+	// 2
+	// 4
 }

@@ -45,6 +45,7 @@ func (b *Blackboard) Post[T any](message T) error {
 // Complete permanently seals the exact type argument T on this board.
 // It preserves retained history, including for late subscribers, and seals types
 // with no entries. Repeated calls have no effect. Other types remain open.
+// Subscriptions drain retained entries, then finish independently.
 // Complete is safe for concurrent use and does not wait for subscription work.
 func (b *Blackboard) Complete[T any]() {
 	h := b.history[T]()
