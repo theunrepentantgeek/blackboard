@@ -1,0 +1,133 @@
+package blackboard
+
+import (
+	"testing"
+	"testing/synctest"
+
+	. "github.com/onsi/gomega"
+)
+
+func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
+	tests := map[string]func(*Blackboard) Subscription{
+		"nil option": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil }, nil)
+		},
+		"nil completion": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil }, WhenComplete(nil))
+		},
+		"nil filter": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil }, WithFilter[int](nil))
+		},
+		"wrong filter type": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil },
+				WithFilter(func(string) bool { return true }))
+		},
+		"mismatched filter replaced": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil },
+				WithFilter(func(string) bool { return true }),
+				WithFilter(func(int) bool { return true }))
+		},
+		"nil filter replaced": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil },
+				WithFilter[int](nil),
+				WithFilter(func(int) bool { return true }))
+		},
+		"nil completion replaced": func(b *Blackboard) Subscription {
+			return b.Subscribe(func(int) error { return nil },
+				WhenComplete(nil), WhenComplete(func() {}))
+		},
+	}
+	for name, register := range tests {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
+				b := NewBlackBoard()
+				var sub Subscription
+				defer func() {
+					if sub.control != nil {
+						sub.Cancel()
+					}
+				}()
+				g.Expect(func() { sub = register(b) }).To(Panic())
+				h := b.history[int]()
+				h.mu.Lock()
+				defer h.mu.Unlock()
+				g.Expect(h.subscriptions).To(BeEmpty())
+			})
+		})
+	}
+}
+
+func TestWithFilterLastOptionWins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		b.Post(1)
+		b.Post(2)
+		var got, examined []int
+		firstCalls := 0
+		sub := b.Subscribe(func(value int) error {
+			got = append(got, value)
+			return nil
+		}, WithFilter(func(int) bool {
+			firstCalls++
+			return false
+		}), WithFilter(func(value int) bool {
+			examined = append(examined, value)
+			return value == 2
+		}))
+		defer sub.Cancel()
+		synctest.Wait()
+		g.Expect(firstCalls).To(BeZero())
+		g.Expect(examined).To(Equal([]int{1, 2}))
+		g.Expect(got).To(Equal([]int{2}))
+	})
+}
+
+func TestOptionsUseIndependentConfigs(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		positive := WithFilter(func(value int) bool { return value > 0 })
+		var first, overridden, last []int
+		before := b.Subscribe(func(value int) error {
+			first = append(first, value)
+			return nil
+		}, positive)
+		defer before.Cancel()
+		middle := b.Subscribe(func(value int) error {
+			overridden = append(overridden, value)
+			return nil
+		}, positive, WithFilter(func(value int) bool { return value < 0 }))
+		defer middle.Cancel()
+		after := b.Subscribe(func(value int) error {
+			last = append(last, value)
+			return nil
+		}, positive)
+		defer after.Cancel()
+		b.Post(-1)
+		b.Post(0)
+		b.Post(1)
+		synctest.Wait()
+		g.Expect(first).To(Equal([]int{1}))
+		g.Expect(overridden).To(Equal([]int{-1}))
+		g.Expect(last).To(Equal([]int{1}))
+	})
+}
+
+func TestWhenCompleteLastOptionWins(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		first, last := 0, 0
+		sub := b.Subscribe(func(int) error { return nil },
+			WhenComplete(func() { first++ }),
+			WhenComplete(func() { last++ }))
+		defer sub.Cancel()
+		b.Complete[int]()
+		b.Complete[int]()
+		synctest.Wait()
+		g.Expect(first).To(BeZero())
+		g.Expect(last).To(Equal(1))
+	})
+}

@@ -13,10 +13,10 @@ func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
 			return b.Subscribe[int](nil)
 		},
 		"filtered callback": func(b *Blackboard) Subscription {
-			return b.SubscribeWithFilter[int](nil, func(int) bool { return true })
+			return b.Subscribe[int](nil, WithFilter(func(int) bool { return true }))
 		},
 		"filter": func(b *Blackboard) Subscription {
-			return b.SubscribeWithFilter(func(int) error { return nil }, nil)
+			return b.Subscribe(func(int) error { return nil }, WithFilter[int](nil))
 		},
 	}
 	for name, register := range tests {
@@ -47,7 +47,7 @@ func TestSubscribeRejectsInvalidBoards(t *testing.T) {
 			callback := func(int) error { return nil }
 			g.Expect(func() { b.Subscribe(callback) }).To(Panic())
 			g.Expect(func() {
-				b.SubscribeWithFilter(callback, func(int) bool { return true })
+				b.Subscribe(callback, WithFilter(func(int) bool { return true }))
 			}).To(Panic())
 		})
 	}
