@@ -1,13 +1,15 @@
 package blackboard
 
 import (
-	"slices"
 	"testing"
 	"testing/synctest"
+
+	. "github.com/onsi/gomega"
 )
 
 func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		b.Post(1)
 		b.Post(2)
@@ -22,25 +24,25 @@ func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 		})
 		defer sub.Cancel()
 		synctest.Wait()
-		if !slices.Equal(examined, []int{1, 2, 3}) ||
-			!slices.Equal(accepted, []int{2}) {
-			t.Fatalf("historical filter = %v, accepted = %v", examined, accepted)
-		}
+		g.Expect(examined).To(Equal([]int{1, 2, 3}))
+		g.Expect(accepted).To(Equal([]int{2}))
 		b.Post(4)
 		b.Post(5)
 		peer, all := capture[int](b)
 		defer peer.Cancel()
 		synctest.Wait()
-		if !slices.Equal(examined, []int{1, 2, 3, 4, 5}) ||
-			!slices.Equal(accepted, []int{2, 4}) ||
-			!slices.Equal(*all, []int{1, 2, 3, 4, 5}) {
-			t.Fatalf("filter = %v, accepted = %v, unfiltered = %v", examined, accepted, *all)
-		}
+		g.Expect(examined).To(Equal([]int{1, 2, 3, 4, 5}))
+		g.Expect(accepted).To(Equal([]int{2, 4}))
+		g.Expect(*all).To(Equal([]int{1, 2, 3, 4, 5}))
 	})
 }
 
 func TestFilterAndCallbackAreSerial(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewGomega(func(message string, _ ...int) {
+			t.Helper()
+			t.Error(message)
+		})
 		b := NewBlackBoard()
 		filterEntered, releaseFilter := make(chan struct{}), make(chan struct{})
 		callbackEntered, releaseCallback := make(chan struct{}), make(chan struct{})
@@ -65,25 +67,23 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 		<-filterEntered
 		b.Post(2)
 		synctest.Wait()
-		if !slices.Equal(examined, []int{1}) || len(got) != 0 {
-			t.Errorf("processing overlapped the filter: %v, %v", examined, got)
-		}
+		g.Expect(examined).To(Equal([]int{1}))
+		g.Expect(got).To(BeEmpty())
 		close(releaseFilter)
 		<-callbackEntered
 		synctest.Wait()
-		if !slices.Equal(examined, []int{1}) || !slices.Equal(got, []int{1}) {
-			t.Errorf("next filter overlapped the callback: %v, %v", examined, got)
-		}
+		g.Expect(examined).To(Equal([]int{1}))
+		g.Expect(got).To(Equal([]int{1}))
 		close(releaseCallback)
 		synctest.Wait()
-		if !slices.Equal(examined, []int{1, 2}) || !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("serial filter/callback delivery = %v, %v", examined, got)
-		}
+		g.Expect(examined).To(Equal([]int{1, 2}))
+		g.Expect(got).To(Equal([]int{1, 2}))
 	})
 }
 
 func TestFilterCanPostReentrantly(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		var got []int
 		sub := b.SubscribeWithFilter(func(value int) error {
@@ -98,14 +98,13 @@ func TestFilterCanPostReentrantly(t *testing.T) {
 		defer sub.Cancel()
 		b.Post(1)
 		synctest.Wait()
-		if !slices.Equal(got, []int{2}) {
-			t.Fatalf("reentrant predicate delivery = %v", got)
-		}
+		g.Expect(got).To(Equal([]int{2}))
 	})
 }
 
 func TestCancelWhileFilterIsActive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
@@ -122,8 +121,6 @@ func TestCancelWhileFilterIsActive(t *testing.T) {
 		sub.Cancel()
 		close(release)
 		synctest.Wait()
-		if len(got) != 0 {
-			t.Fatalf("callback admitted after filter cancellation: %v", got)
-		}
+		g.Expect(got).To(BeEmpty())
 	})
 }

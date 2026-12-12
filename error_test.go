@@ -2,14 +2,16 @@ package blackboard
 
 import (
 	"errors"
-	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
+
+	. "github.com/onsi/gomega"
 )
 
 func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("cannot process clue")
 		var examined, got []int
@@ -31,24 +33,21 @@ func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
 		peer, peerValues := capture[int](b)
 		defer peer.Cancel()
 		synctest.Wait()
-		if sub.Error() != failure || !slices.Equal(got, []int{1}) ||
-			!slices.Equal(examined, []int{1}) {
-			t.Fatalf("paused error = %v, callbacks = %v, filters = %v", sub.Error(), got, examined)
-		}
-		if !slices.Equal(*peerValues, []int{1, 2, 3}) {
-			t.Fatalf("errored participant blocked peer: %v", *peerValues)
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
+		g.Expect(got).To(Equal([]int{1}))
+		g.Expect(examined).To(Equal([]int{1}))
+		g.Expect(*peerValues).To(Equal([]int{1, 2, 3}))
 		sub.ClearError()
 		synctest.Wait()
-		if sub.Error() != nil || !slices.Equal(got, []int{1, 2, 3}) ||
-			!slices.Equal(examined, []int{1, 2, 3}) {
-			t.Fatalf("recovered error = %v, callbacks = %v, filters = %v", sub.Error(), got, examined)
-		}
+		g.Expect(sub.Error()).To(Succeed())
+		g.Expect(got).To(Equal([]int{1, 2, 3}))
+		g.Expect(examined).To(Equal([]int{1, 2, 3}))
 	})
 }
 
 func TestClearDuringCallbackDoesNotPreclearFailure(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		failure := errors.New("later failure")
@@ -72,19 +71,18 @@ func TestClearDuringCallbackDoesNotPreclearFailure(t *testing.T) {
 		b.Post(2)
 		close(release)
 		synctest.Wait()
-		if sub.Error() != failure || !slices.Equal(got, []int{1}) {
-			t.Fatalf("failure was pre-cleared: %v, %v", sub.Error(), got)
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
+		g.Expect(got).To(Equal([]int{1}))
 		sub.ClearError()
 		synctest.Wait()
-		if sub.Error() != nil || !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("recovery = %v, %v", sub.Error(), got)
-		}
+		g.Expect(sub.Error()).To(Succeed())
+		g.Expect(got).To(Equal([]int{1, 2}))
 	})
 }
 
 func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		first, second := errors.New("first"), errors.New("second")
 		var got []int
@@ -99,26 +97,23 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 		b.Post(2)
 		b.Post(3)
 		synctest.Wait()
-		if sub.Error() != first {
-			t.Fatalf("first error = %v", sub.Error())
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(first))
 		sub.ClearError()
 		synctest.Wait()
-		if sub.Error() != second || !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("second error = %v, deliveries = %v", sub.Error(), got)
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(second))
+		g.Expect(got).To(Equal([]int{1, 2}))
 		sub.Cancel()
 		sub.ClearError()
 		b.Post(4)
 		synctest.Wait()
-		if sub.Error() != second || !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("cancellation lost error or restarted delivery: %v, %v", sub.Error(), got)
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(second))
+		g.Expect(got).To(Equal([]int{1, 2}))
 	})
 }
 
 func TestCanceledCallbackCanStillReportItsError(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		failure := errors.New("active callback failed")
@@ -134,14 +129,13 @@ func TestCanceledCallbackCanStillReportItsError(t *testing.T) {
 		close(release)
 		synctest.Wait()
 		sub.ClearError()
-		if sub.Error() != failure {
-			t.Fatalf("canceled callback error = %v", sub.Error())
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 	})
 }
 
 func TestConcurrentControlsCannotRestartCanceledSubscription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("paused")
 		var got []int
@@ -167,8 +161,6 @@ func TestConcurrentControlsCannotRestartCanceledSubscription(t *testing.T) {
 		b.Post(2)
 		sub.ClearError()
 		synctest.Wait()
-		if !slices.Equal(got, []int{1}) {
-			t.Fatalf("concurrent controls restarted delivery: %v", got)
-		}
+		g.Expect(got).To(Equal([]int{1}))
 	})
 }

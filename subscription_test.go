@@ -2,41 +2,37 @@ package blackboard
 
 import (
 	"errors"
-	"reflect"
-	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
+
+	. "github.com/onsi/gomega"
 )
 
 func TestSubscribeReplaysHistoryAndContinuesLive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		b.Post(1)
 		b.Post(2)
 		sub, got := capture[int](b)
 		synctest.Wait()
-		if !slices.Equal(*got, []int{1, 2}) {
-			t.Fatalf("historical delivery = %v", *got)
-		}
+		g.Expect(*got).To(Equal([]int{1, 2}))
 		b.Post(3)
 		b.Post(4)
 		synctest.Wait()
-		if !slices.Equal(*got, []int{1, 2, 3, 4}) {
-			t.Fatalf("continuous delivery = %v", *got)
-		}
+		g.Expect(*got).To(Equal([]int{1, 2, 3, 4}))
 		sub.Cancel()
 		late, replay := capture[int](b)
 		synctest.Wait()
-		if !slices.Equal(*replay, []int{1, 2, 3, 4}) {
-			t.Fatalf("independent late replay = %v", *replay)
-		}
+		g.Expect(*replay).To(Equal([]int{1, 2, 3, 4}))
 		late.Cancel()
 	})
 }
 
 func TestSubscribeMatchesExactTypesAndNilValues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		type clue string
 		b := NewBlackBoard()
 		other := NewBlackBoard()
@@ -52,13 +48,10 @@ func TestSubscribeMatchesExactTypesAndNilValues(t *testing.T) {
 		interfaces, gotInterfaces := capture[any](b)
 		pointers, gotPointers := capture[*int](b)
 		synctest.Wait()
-		if !slices.Equal(*gotStrings, []string{"string"}) ||
-			!slices.Equal(*gotDefined, []clue{"defined"}) ||
-			!reflect.DeepEqual(*gotInterfaces, []any{value, nil}) ||
-			!reflect.DeepEqual(*gotPointers, []*int{nil}) {
-			t.Fatalf("cross-type or cross-cause delivery: %v %v %v %v",
-				*gotStrings, *gotDefined, *gotInterfaces, *gotPointers)
-		}
+		g.Expect(*gotStrings).To(Equal([]string{"string"}))
+		g.Expect(*gotDefined).To(Equal([]clue{"defined"}))
+		g.Expect(*gotInterfaces).To(Equal([]any{value, nil}))
+		g.Expect(*gotPointers).To(Equal([]*int{nil}))
 		strings.Cancel()
 		defined.Cancel()
 		interfaces.Cancel()
@@ -68,6 +61,7 @@ func TestSubscribeMatchesExactTypesAndNilValues(t *testing.T) {
 
 func TestSubscribeConcurrentRegistrationAndPosting(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		var work sync.WaitGroup
 		start := make(chan struct{})
@@ -88,26 +82,21 @@ func TestSubscribeConcurrentRegistrationAndPosting(t *testing.T) {
 		close(start)
 		work.Wait()
 		synctest.Wait()
+		want := make([]int, 100)
+		for i := range want {
+			want[i] = i
+		}
 		for i, result := range results {
 			subs[i].Cancel()
-			if !slices.Equal(*result, *results[0]) {
-				t.Fatalf("subscriber %d observed a different append order", i)
-			}
-			got := slices.Clone(*result)
-			slices.Sort(got)
-			want := make([]int, 100)
-			for j := range want {
-				want[j] = j
-			}
-			if !slices.Equal(got, want) {
-				t.Fatalf("subscriber %d got %v, want each value 0..99 once", i, got)
-			}
+			g.Expect(*result).To(Equal(*results[0]), "subscriber %d append order", i)
+			g.Expect(*result).To(ConsistOf(want), "subscriber %d contributions", i)
 		}
 	})
 }
 
 func TestCancelIdleSubscriptionAndCopiedHandle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		sub, got := capture[int](b)
 		synctest.Wait()
@@ -116,15 +105,14 @@ func TestCancelIdleSubscriptionAndCopiedHandle(t *testing.T) {
 		sub.Cancel()
 		b.Post(1)
 		synctest.Wait()
-		if len(*got) != 0 {
-			t.Fatalf("canceled subscription delivered %v", *got)
-		}
+		g.Expect(*got).To(BeEmpty())
 		// The synctest bubble cannot finish until the canceled worker exits.
 	})
 }
 
 func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
@@ -143,14 +131,13 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 		b.Post(3)
 		close(release)
 		synctest.Wait()
-		if !slices.Equal(got, []int{1}) {
-			t.Fatalf("callbacks after cancellation = %v", got)
-		}
+		g.Expect(got).To(Equal([]int{1}))
 	})
 }
 
 func TestCallbackCanCancelItsOwnSubscription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		b.Post(1)
 		b.Post(2)
@@ -165,14 +152,13 @@ func TestCallbackCanCancelItsOwnSubscription(t *testing.T) {
 		})
 		close(ready)
 		synctest.Wait()
-		if !slices.Equal(got, []int{1}) {
-			t.Fatalf("self-canceling delivery = %v", got)
-		}
+		g.Expect(got).To(Equal([]int{1}))
 	})
 }
 
 func TestCallbackErrorPausesSubscription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("participant failed")
 		var got []int
@@ -180,21 +166,22 @@ func TestCallbackErrorPausesSubscription(t *testing.T) {
 			got = append(got, value)
 			return failure
 		})
-		if err := sub.Error(); err != nil {
-			t.Fatalf("initial error = %v", err)
-		}
+		g.Expect(sub.Error()).To(Succeed())
 		b.Post(1)
 		b.Post(2)
 		synctest.Wait()
-		if sub.Error() != failure || !slices.Equal(got, []int{1}) {
-			t.Fatalf("error = %v, deliveries = %v", sub.Error(), got)
-		}
+		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
+		g.Expect(got).To(Equal([]int{1}))
 		sub.Cancel()
 	})
 }
 
 func TestSlowParticipantDoesNotBlockPostingOrPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewGomega(func(message string, _ ...int) {
+			t.Helper()
+			t.Error(message)
+		})
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var slowValues []int
@@ -218,22 +205,17 @@ func TestSlowParticipantDoesNotBlockPostingOrPeer(t *testing.T) {
 		}()
 		<-posted
 		synctest.Wait()
-		if !slices.Equal(*fastValues, []int{1, 2}) {
-			t.Errorf("independent peer stalled: %v", *fastValues)
-		}
-		if !slices.Equal(slowValues, []int{1}) {
-			t.Errorf("callbacks overlapped: %v", slowValues)
-		}
+		g.Expect(*fastValues).To(Equal([]int{1, 2}))
+		g.Expect(slowValues).To(Equal([]int{1}))
 		close(release)
 		synctest.Wait()
-		if !slices.Equal(slowValues, []int{1, 2}) {
-			t.Fatalf("serial delivery after release = %v", slowValues)
-		}
+		g.Expect(slowValues).To(Equal([]int{1, 2}))
 	})
 }
 
 func TestSubscribeWakesAtIdleBoundaries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
@@ -252,21 +234,19 @@ func TestSubscribeWakesAtIdleBoundaries(t *testing.T) {
 		b.Post(2)
 		close(release)
 		synctest.Wait()
-		if !slices.Equal(got, []int{1, 2}) {
-			t.Fatalf("coalesced delivery = %v", got)
-		}
+		g.Expect(got).To(Equal([]int{1, 2}))
 		for i := 3; i <= 20; i++ {
 			b.Post(i)
 			synctest.Wait()
-			if len(got) != i || got[i-1] != i {
-				t.Fatalf("idle wakeup %d: delivery = %v", i, got)
-			}
+			g.Expect(got).To(HaveLen(i), "idle wakeup %d", i)
+			g.Expect(got[i-1]).To(Equal(i))
 		}
 	})
 }
 
 func TestCallbackCanPostSubscribeAndInspectItsHandle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
 		b := NewBlackBoard()
 		var sub, nested Subscription
 		var got []int
@@ -286,10 +266,9 @@ func TestCallbackCanPostSubscribeAndInspectItsHandle(t *testing.T) {
 		b.Post(1)
 		synctest.Wait()
 		nested.Cancel()
-		if !slices.Equal(got, []int{1, 2}) || replay == nil ||
-			!slices.Equal(*replay, []int{1, 2}) {
-			t.Fatalf("reentrant delivery = %v, nested = %v", got, replay)
-		}
+		g.Expect(got).To(Equal([]int{1, 2}))
+		g.Expect(replay).NotTo(BeNil())
+		g.Expect(*replay).To(Equal([]int{1, 2}))
 	})
 }
 

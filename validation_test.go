@@ -3,6 +3,8 @@ package blackboard
 import (
 	"testing"
 	"testing/synctest"
+
+	. "github.com/onsi/gomega"
 )
 
 func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
@@ -20,18 +22,19 @@ func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
 	for name, register := range tests {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
 				b := NewBlackBoard()
 				var returned Subscription
-				mustPanic(t, func() { returned = register(b) })
-				if returned.control != nil {
-					returned.Cancel()
-				}
+				defer func() {
+					if returned.control != nil {
+						returned.Cancel()
+					}
+				}()
+				g.Expect(func() { returned = register(b) }).To(Panic())
 				h := b.history[int]()
 				h.mu.Lock()
 				defer h.mu.Unlock()
-				if len(h.subscriptions) != 0 {
-					t.Fatal("invalid registration left an active worker")
-				}
+				g.Expect(h.subscriptions).To(BeEmpty())
 			})
 		})
 	}
@@ -40,18 +43,20 @@ func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
 func TestSubscribeRejectsInvalidBoards(t *testing.T) {
 	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
 		t.Run(name, func(t *testing.T) {
+			g := NewWithT(t)
 			callback := func(int) error { return nil }
-			mustPanic(t, func() { b.Subscribe(callback) })
-			mustPanic(t, func() {
+			g.Expect(func() { b.Subscribe(callback) }).To(Panic())
+			g.Expect(func() {
 				b.SubscribeWithFilter(callback, func(int) bool { return true })
-			})
+			}).To(Panic())
 		})
 	}
 }
 
 func TestZeroSubscriptionControlsPanic(t *testing.T) {
+	g := NewWithT(t)
 	var sub Subscription
-	mustPanic(t, sub.Cancel)
-	mustPanic(t, func() { sub.Error() })
-	mustPanic(t, sub.ClearError)
+	g.Expect(sub.Cancel).To(Panic())
+	g.Expect(func() { sub.Error() }).To(Panic())
+	g.Expect(sub.ClearError).To(Panic())
 }
