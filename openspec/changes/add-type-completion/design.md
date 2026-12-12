@@ -30,6 +30,8 @@ The implemented baseline lives in the completed `add-blackboard-library` change 
 ```go
 var ErrTypeComplete error
 
+type SubscriptionOption func(*config)
+
 func (b *Blackboard) Post[T any](message T) error
 func (b *Blackboard) Complete[T any]()
 func (b *Blackboard) Subscribe[T any](
@@ -43,9 +45,13 @@ func WhenComplete(callback func()) SubscriptionOption
 
 `ErrTypeComplete` is a stable package sentinel created with `errors.New`, not a nil variable. Rejection must support `errors.Is`; returning the sentinel directly is sufficient. `Complete` has no error return. Subscription control signatures remain unchanged, and `SubscribeWithFilter` is removed.
 
-Define `SubscriptionOption` in `options.go` as a sealed, non-generic interface with an unexported marker method. Private typed filter options retain `func(T) bool`; a private completion option retains `func()`. `Subscribe[T]` can recognize the filter option for exactly `T` and the non-generic completion option. Reject a different filter type synchronously rather than reflecting over or dynamically invoking the predicate.
+Define `SubscriptionOption` in `options.go` as `func(*config)`, where `config` is an unexported, non-generic configuration struct. `WithFilter` and `WhenComplete` return functions that populate it, rather than interface implementations or option structs.
 
-Option constructors reject nil functions synchronously. Registration rejects nil options and mismatched filter types before obtaining subscription state or starting a worker. Validate every supplied option, applying valid values in argument order: the last filter replaces previous filters, and the last completion function replaces previous completion functions. A later valid option must not mask an invalid earlier one. Zero options mean no filter and no completion function.
+Each `Subscribe[T]` call creates a fresh config containing the exact subscription type, optional filter, and optional completion function. Store the typed predicate as `any` at this configuration boundary and the completion function as `func()`. Applying a filter option compares its captured `reflect.TypeFor[T]()` with the config's subscription type before assigning the predicate. After all options succeed, extract the predicate with a checked assertion to `func(T) bool` and initialize the typed subscription from the config. Do not construct or register subscription state until option application and validation finish.
+
+Option constructors reject nil functions synchronously. Registration rejects nil option functions before calling them, and mismatched filters panic during option application. Apply options in argument order: the last filter replaces previous filters, and the last completion function replaces previous completion functions. Validate each filter before assignment so a later valid option cannot mask an invalid earlier one. Zero options leave the filter and completion function unset.
+
+Options capture their supplied user functions, not a particular config or subscription. Reusing an option across subscriptions must not share mutable configuration or allow one subscription's overrides to affect another.
 
 ### 2. Approaches considered
 
@@ -53,7 +59,9 @@ Option constructors reject nil functions synchronously. Registration rejects nil
 
 **Rejected: close delivery channels or send a terminal value through history.** Channels are currently wake hints rather than delivery queues; closing a wake channel would complicate concurrent signaling. A terminal value is not a value of arbitrary `T`, and would mix lifecycle state with retained application knowledge.
 
-**Chosen: shared, non-generic options with registration-time filter validation.** The user explicitly selected this to retain `WithFilter(predicate)` and `WhenComplete(done)` without an explicit type on the completion option.
+**Chosen: shared, non-generic option functions applied to an internal config.** The user selected `type SubscriptionOption func(*config)` to collect configuration before initializing the subscription, while retaining `WithFilter(predicate)` and `WhenComplete(done)` without an explicit type on the completion option. Filter compatibility is validated during registration.
+
+**Rejected: a sealed option interface with private option implementations.** It preserves the same call-site syntax but adds option representations and dispatch that config-mutating functions do not need.
 
 **Rejected: generic `SubscriptionOption[T]`.** It would statically tie filters to a subscription but require completion options to carry `T`, generally making callers write `WhenComplete[Record](done)`.
 

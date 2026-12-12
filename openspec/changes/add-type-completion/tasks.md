@@ -4,7 +4,7 @@
 
 **Goal:** Seal an exact message type, reject later posts, and let independent subscriptions drain and finalize through functional options.
 
-**Architecture:** Extend the existing per-type history with a permanent seal. Keep all user code on the serial subscription worker outside locks; admit finalization under the same mutex as cancellation. Use shared options with typed filters validated during registration.
+**Architecture:** Extend the existing per-type history with a permanent seal. Keep all user code on the serial subscription worker outside locks; admit finalization under the same mutex as cancellation. Apply `SubscriptionOption func(*config)` functions to a fresh internal config, validate filters during application, then initialize the subscription from that config.
 
 **Tech Stack:** Go 1.27, standard-library synchronization and `testing/synctest`, existing Gomega assertions.
 
@@ -26,8 +26,8 @@
 | File | Responsibility |
 |---|---|
 | `blackboard.go` | Per-type seal, `Complete[T]()`, `Post[T](message T) error`, and `ErrTypeComplete` |
-| `options.go` (new) | Shared sealed `SubscriptionOption`, typed `WithFilter`, and `WhenComplete` |
-| `subscription.go` | Option validation/application, removal of `SubscribeWithFilter`, worker-side completion admission and cleanup |
+| `options.go` (new) | `SubscriptionOption func(*config)`, internal `config`, and config-mutating `WithFilter` and `WhenComplete` |
+| `subscription.go` | Config-first option validation/application and subscription initialization, removal of `SubscribeWithFilter`, worker-side completion admission and cleanup |
 | `completion_test.go` (new) | Board sealing, post rejection, drain/finalization, and lifecycle races |
 | `options_test.go` (new) | Option replacement and cross-type filter rejection |
 | `validation_test.go`, `filter_test.go`, `error_test.go` | Existing API migration and directly related validation/recovery regressions |
@@ -69,23 +69,26 @@
 
 **Files:** Create `options.go`, `options_test.go`; modify `subscription.go`, `filter_test.go`, `error_test.go`, `validation_test.go`, `example_test.go`, `doc.go`.
 
-**Interfaces:** Consumes the unchanged typed callback/filter behavior. Produces sealed non-generic `SubscriptionOption`, `WithFilter[T any](predicate func(T) bool) SubscriptionOption`, `WhenComplete(callback func()) SubscriptionOption`, and `Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription`. Registration stores the completion function for group 3; it does not invoke it yet.
+**Interfaces:** Consumes the unchanged typed callback/filter behavior. Produces `type SubscriptionOption func(*config)` with unexported, non-generic `config`, `WithFilter[T any](predicate func(T) bool) SubscriptionOption`, `WhenComplete(callback func()) SubscriptionOption`, and `Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription`. Registration initializes subscription state from the fully configured config and stores the completion function for group 3; it does not invoke it yet.
 
 - [ ] 2.1 Migrate every `SubscribeWithFilter(callback, predicate)` use to `Subscribe(callback, WithFilter(predicate))`, including external-package examples and nil-input tests. Rename the filtered example to a valid `ExampleBlackboard_Subscribe_filter`. Verify `rg -n 'SubscribeWithFilter' --glob '*.go' .` finds no remaining call sites once the old method is removed in 2.3.
-- [ ] 2.2 Add failing `TestOptionsRejectInvalidInputsBeforeWorker` in `options_test.go`, covering nil options, nil filter/completion functions, a filter for the wrong exact type, and an invalid option before a valid replacement. Match the existing validation tests' worker/registry checks. Constructors may reject nil functions before registration. Add `TestWithFilterLastOptionWins`, proving only the second filter is called and the first is never evaluated. Run `go test ./... -run 'Test(Options|WithFilter|Filter|SubscribeRejects|ClearError)'`; expect red from the missing option API.
+- [ ] 2.2 Add failing `TestOptionsRejectInvalidInputsBeforeWorker` in `options_test.go`, covering nil option functions, nil filter/completion functions, a filter for the wrong exact type, and a mismatched filter followed by a valid replacement. Match the existing validation tests' worker/registry checks. Constructors may reject nil functions before registration. Add `TestWithFilterLastOptionWins`, proving only the second filter is called and the first is never evaluated. Add `TestOptionsUseIndependentConfigs`: reuse an option across subscriptions, override the filter for only one subscription, and assert each subscription receives only its own expected values. Run `go test ./... -run 'Test(Options|WithFilter|Filter|SubscribeRejects|ClearError)'`; expect red from the missing option API.
 
   ```go
   callback := func(int) error { return nil }
   g.Expect(func() { b.Subscribe(callback, nil) }).To(Panic())
   g.Expect(func() {
-      b.Subscribe(callback, WithFilter(func(string) bool { return true }))
+      b.Subscribe(callback,
+          WithFilter(func(string) bool { return true }),
+          WithFilter(func(int) bool { return true }),
+      )
   }).To(Panic())
   g.Expect(func() {
       b.Subscribe(callback, WhenComplete(nil), WhenComplete(func() {}))
   }).To(Panic())
   ```
 
-- [ ] 2.3 Define options in `options.go` using private typed filter and completion representations. Update `Subscribe[T]` in `subscription.go` to validate all supplied options before registering a worker, apply last-option-wins semantics, and retain the configured completion function. Remove `SubscribeWithFilter` and reuse the existing filtering path. Verify all tests in 2.2 and existing filtering/recovery tests pass.
+- [ ] 2.3 Define `type SubscriptionOption func(*config)` and unexported `config` in `options.go`; make `WithFilter` and `WhenComplete` return config-mutating functions. In `Subscribe[T]`, create a fresh config containing the exact subscription type, reject nil option functions, then apply options in order. Each filter option must check its type before assigning its predicate, preserving last-option-wins semantics without hiding invalid inputs. After all options succeed, extract the typed predicate with a checked assertion and initialize subscription state from the config, retaining the completion function. Do not retain or share the mutable config between subscriptions. Remove `SubscribeWithFilter` and reuse the existing filtering path. Verify all tests in 2.2 and existing filtering/recovery tests pass.
 - [ ] 2.4 Update functional-option and invalid-input documentation in `doc.go` and exported Go comments. Keep zero-option subscriptions valid, state the runtime filter-type check and replacement semantics, and migrate the filtered example's posts to explicit error handling. Run `go test ./... -run 'Test(Options|WithFilter|Filter|SubscribeRejects|ClearError)|ExampleBlackboard_Subscribe_filter'`; expect success.
 - [ ] 2.5 Commit only this group's API migration, tests, and documentation after the checks pass; verify no compatibility wrapper for `SubscribeWithFilter` remains.
 

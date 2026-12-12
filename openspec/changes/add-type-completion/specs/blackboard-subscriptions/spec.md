@@ -158,7 +158,7 @@ A subscription SHALL expose `Cancel()` with no return value. Cancellation SHALL 
 
 ### Requirement: Subscription behavior is configured with functional options
 
-The package SHALL provide a shared, non-generic `SubscriptionOption` type, `WithFilter[T any](predicate func(T) bool) SubscriptionOption`, and `WhenComplete(callback func()) SubscriptionOption`. Filtering SHALL retain its existing once-per-entry semantics. Supplied options SHALL be applied in order; the last valid option of each kind SHALL replace earlier values rather than compose with them.
+The package SHALL define `type SubscriptionOption func(*config)` with unexported `config`, and provide `WithFilter[T any](predicate func(T) bool) SubscriptionOption` and `WhenComplete(callback func()) SubscriptionOption`. `Subscribe` SHALL apply options in order to a fresh config before initializing a subscription. Filtering SHALL retain once-per-entry semantics; the last valid option of each kind SHALL replace earlier values.
 
 #### Scenario: Filtering and completion options are combined
 
@@ -175,6 +175,12 @@ The package SHALL provide a shared, non-generic `SubscriptionOption` type, `With
 
 - **WHEN** a subscription supplies two valid completion options
 - **THEN** only the second completion function is invoked when the subscription completes
+
+#### Scenario: Options are reused across subscriptions
+
+- **WHEN** an option is reused across subscriptions and one subscription supplies a later overriding option
+- **THEN** the override affects only that subscription's configuration
+- **AND** other subscriptions retain their independently configured behavior
 
 ### Requirement: Drained completed subscriptions finalize exactly once
 
