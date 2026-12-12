@@ -6,6 +6,12 @@
 // All history is retained in memory, so memory usage grows with contributions.
 // There is no persistence, eviction, retention cap, or reset operation.
 //
+// Post returns nil when an entry is accepted. Complete[T] permanently seals only
+// the exact type T on that board, even with no entries; later posts return an
+// error matching ErrTypeComplete through errors.Is without appending.
+// Completion is idempotent and preserves history for late replay. It does not
+// wait for participants or automatically complete any other message type.
+//
 // A subscription processes the complete history for its exact type argument,
 // then follows new contributions in that type's append order. Different types
 // have no shared delivery order. Each subscription runs serially on its own

@@ -47,7 +47,7 @@
 
 **Interfaces:** Produces `ErrTypeComplete`, `Post[T any](message T) error`, and `Complete[T any]()`. Existing `Subscribe` is sufficient to verify retained history in this group; completion notification is added in group 3.
 
-- [ ] 1.1 Add failing `TestCompleteRejectsLaterPosts` and `TestCompleteEmptyTypeAndRepeatedCalls` in `completion_test.go`. Assert successful posts return nil; complete populated and empty types, repeat completion sequentially and concurrently, then check `errors.Is(b.Post(value), ErrTypeComplete)`. Assert late replay contains only accepted entries; cancel test subscriptions so workers exit. Verify the rejection assertion fails or the new API does not compile before implementation.
+- [x] 1.1 Add failing `TestCompleteRejectsLaterPosts` and `TestCompleteEmptyTypeAndRepeatedCalls` in `completion_test.go`. Assert successful posts return nil; complete populated and empty types, repeat completion sequentially and concurrently, then check `errors.Is(b.Post(value), ErrTypeComplete)`. Assert late replay contains only accepted entries; cancel test subscriptions so workers exit. Verify the rejection assertion fails or the new API does not compile before implementation.
 
   ```go
   g.Expect(b.Post(1)).To(Succeed())
@@ -60,9 +60,9 @@
   g.Expect(*replay).To(Equal([]int{1}))
   ```
 
-- [ ] 1.2 Add table-driven `TestCompletePreservesExactTypeAndBoardIsolation` for a defined string versus `string`, `any` versus a concrete pointer, and a second board; only the completed exact type on the original board rejects posts. Extend invalid-board tests to assert `Complete[int]()` panics on nil and zero-value boards. Run `go test ./... -run 'Test(Complete|Post)'`; expect red from missing completion/error-return behavior.
-- [ ] 1.3 Implement `ErrTypeComplete` as a stable `errors.New` sentinel, add the mutex-protected history seal, implement idempotent `Complete[T any]()`, and change `Post[T any](message T) error` in `blackboard.go`. Serialize seal checks and appends under the history mutex; signal workers without invoking user code, waiting, or closing wake channels. Verify the tests from 1.1 and 1.2 pass.
-- [ ] 1.4 Update `Post` and `Complete` Go documentation and the posting contract in `doc.go`, explaining rejection, exact-type scope, empty-type sealing, retained replay, and the lack of automatic completion propagation. Run `go test ./... -run 'Test(Complete|Post)'` and `go vet ./...`; expect success.
+- [x] 1.2 Add table-driven `TestCompletePreservesExactTypeAndBoardIsolation` for a defined string versus `string`, `any` versus a concrete pointer, and a second board; only the completed exact type on the original board rejects posts. Extend invalid-board tests to assert `Complete[int]()` panics on nil and zero-value boards. Run `go test ./... -run 'Test(Complete|Post)'`; expect red from missing completion/error-return behavior.
+- [x] 1.3 Implement `ErrTypeComplete` as a stable `errors.New` sentinel, add the mutex-protected history seal, implement idempotent `Complete[T any]()`, and change `Post[T any](message T) error` in `blackboard.go`. Serialize seal checks and appends under the history mutex; signal workers without invoking user code, waiting, or closing wake channels. Verify the tests from 1.1 and 1.2 pass.
+- [x] 1.4 Update `Post` and `Complete` Go documentation and the posting contract in `doc.go`, explaining rejection, exact-type scope, empty-type sealing, retained replay, and the lack of automatic completion propagation. Run `go test ./... -run 'Test(Complete|Post)'` and `go vet ./...`; expect success.
 - [ ] 1.5 Commit only this group's source, tests, and documentation after the checks pass; verify the commit's file list contains no unrelated changes.
 
 ## 2. Replace the filtering method with validated functional options

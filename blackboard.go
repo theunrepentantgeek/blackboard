@@ -1,9 +1,13 @@
 package blackboard
 
 import (
+	"errors"
 	"reflect"
 	"sync"
 )
+
+// ErrTypeComplete is returned when posting to a completed message type.
+var ErrTypeComplete = errors.New("blackboard: message type is complete")
 
 // Blackboard retains typed knowledge for one application-defined cause.
 // Construct it with NewBlackBoard; the zero value and nil receiver are invalid.
@@ -22,12 +26,34 @@ func NewBlackBoard() *Blackboard {
 // Messages are retained for the board's lifetime without eviction or persistence.
 // Posting uses ordinary Go assignment: referenced data is not deep-copied.
 // Callers must synchronize subsequent mutation of shared referenced data.
-// Post is safe for concurrent use.
-func (b *Blackboard) Post[T any](message T) {
+// Post returns ErrTypeComplete without appending if T has been completed.
+// Post is safe for concurrent use, including with Complete.
+func (b *Blackboard) Post[T any](message T) error {
 	h := b.history[T]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if h.complete {
+		return ErrTypeComplete
+	}
 	h.entries = append(h.entries, message)
+	for sub := range h.subscriptions {
+		sub.signal()
+	}
+	return nil
+}
+
+// Complete permanently seals the exact type argument T on this board.
+// It preserves retained history, including for late subscribers, and seals types
+// with no entries. Repeated calls have no effect. Other types remain open.
+// Complete is safe for concurrent use and does not wait for subscription work.
+func (b *Blackboard) Complete[T any]() {
+	h := b.history[T]()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.complete {
+		return
+	}
+	h.complete = true
 	for sub := range h.subscriptions {
 		sub.signal()
 	}
@@ -54,5 +80,6 @@ func (b *Blackboard) history[T any]() *history[T] {
 type history[T any] struct {
 	mu            sync.Mutex
 	entries       []T
+	complete      bool
 	subscriptions map[*subscriptionState[T]]struct{}
 }
