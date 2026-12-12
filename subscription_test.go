@@ -16,6 +16,7 @@ func TestSubscribeReplaysHistoryAndContinuesLive(t *testing.T) {
 		b.Post(1)
 		b.Post(2)
 		sub, got := capture[int](b)
+		defer sub.Cancel()
 		synctest.Wait()
 		g.Expect(*got).To(Equal([]int{1, 2}))
 		b.Post(3)
@@ -24,9 +25,9 @@ func TestSubscribeReplaysHistoryAndContinuesLive(t *testing.T) {
 		g.Expect(*got).To(Equal([]int{1, 2, 3, 4}))
 		sub.Cancel()
 		late, replay := capture[int](b)
+		defer late.Cancel()
 		synctest.Wait()
 		g.Expect(*replay).To(Equal([]int{1, 2, 3, 4}))
-		late.Cancel()
 	})
 }
 
@@ -44,18 +45,18 @@ func TestSubscribeMatchesExactTypesAndNilValues(t *testing.T) {
 		b.Post[*int](nil)
 		other.Post("other cause")
 		strings, gotStrings := capture[string](b)
+		defer strings.Cancel()
 		defined, gotDefined := capture[clue](b)
+		defer defined.Cancel()
 		interfaces, gotInterfaces := capture[any](b)
+		defer interfaces.Cancel()
 		pointers, gotPointers := capture[*int](b)
+		defer pointers.Cancel()
 		synctest.Wait()
 		g.Expect(*gotStrings).To(Equal([]string{"string"}))
 		g.Expect(*gotDefined).To(Equal([]clue{"defined"}))
 		g.Expect(*gotInterfaces).To(Equal([]any{value, nil}))
 		g.Expect(*gotPointers).To(Equal([]*int{nil}))
-		strings.Cancel()
-		defined.Cancel()
-		interfaces.Cancel()
-		pointers.Cancel()
 	})
 }
 
@@ -81,13 +82,15 @@ func TestSubscribeConcurrentRegistrationAndPosting(t *testing.T) {
 		}
 		close(start)
 		work.Wait()
+		for _, sub := range subs {
+			defer sub.Cancel()
+		}
 		synctest.Wait()
 		want := make([]int, 100)
 		for i := range want {
 			want[i] = i
 		}
 		for i, result := range results {
-			subs[i].Cancel()
 			g.Expect(*result).To(Equal(*results[0]), "subscriber %d append order", i)
 			g.Expect(*result).To(ConsistOf(want), "subscriber %d contributions", i)
 		}
@@ -166,13 +169,13 @@ func TestCallbackErrorPausesSubscription(t *testing.T) {
 			got = append(got, value)
 			return failure
 		})
+		defer sub.Cancel()
 		g.Expect(sub.Error()).To(Succeed())
 		b.Post(1)
 		b.Post(2)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 		g.Expect(got).To(Equal([]int{1}))
-		sub.Cancel()
 	})
 }
 

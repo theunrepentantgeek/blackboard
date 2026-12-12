@@ -93,6 +93,7 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 			}
 			return second
 		})
+		defer sub.Cancel()
 		b.Post(1)
 		b.Post(2)
 		b.Post(3)
