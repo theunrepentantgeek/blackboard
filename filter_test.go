@@ -15,13 +15,13 @@ func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 		b.Post(2)
 		b.Post(3)
 		var examined, accepted []int
-		sub := b.SubscribeWithFilter(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			accepted = append(accepted, value)
 			return nil
-		}, func(value int) bool {
+		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
 			return value%2 == 0
-		})
+		}))
 		defer sub.Cancel()
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1, 2, 3}))
@@ -47,21 +47,21 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 		filterEntered, releaseFilter := make(chan struct{}), make(chan struct{})
 		callbackEntered, releaseCallback := make(chan struct{}), make(chan struct{})
 		var examined, got []int
-		sub := b.SubscribeWithFilter(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				close(callbackEntered)
 				<-releaseCallback
 			}
 			return nil
-		}, func(value int) bool {
+		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
 			if value == 1 {
 				close(filterEntered)
 				<-releaseFilter
 			}
 			return true
-		})
+		}))
 		defer sub.Cancel()
 		b.Post(1)
 		<-filterEntered
@@ -86,15 +86,15 @@ func TestFilterCanPostReentrantly(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		var got []int
-		sub := b.SubscribeWithFilter(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			return nil
-		}, func(value int) bool {
+		}, WithFilter(func(value int) bool {
 			if value == 1 {
 				b.Post(2)
 			}
 			return value == 2
-		})
+		}))
 		defer sub.Cancel()
 		b.Post(1)
 		synctest.Wait()
@@ -108,14 +108,14 @@ func TestCancelWhileFilterIsActive(t *testing.T) {
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
-		sub := b.SubscribeWithFilter(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			return nil
-		}, func(int) bool {
+		}, WithFilter(func(int) bool {
 			close(entered)
 			<-release
 			return true
-		})
+		}))
 		b.Post(1)
 		<-entered
 		sub.Cancel()

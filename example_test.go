@@ -29,18 +29,22 @@ func ExampleBlackboard_Subscribe() {
 	// Output: A fingerprint was found
 }
 
-func ExampleBlackboard_SubscribeWithFilter() {
+func ExampleBlackboard_Subscribe_filter() {
 	investigation := blackboard.NewBlackBoard()
-	investigation.Post(1)
-	investigation.Post(2)
+	if err := investigation.Post(1); err != nil {
+		panic(err)
+	}
+	if err := investigation.Post(2); err != nil {
+		panic(err)
+	}
 	processed := make(chan struct{})
-	participant := investigation.SubscribeWithFilter(func(value int) error {
+	participant := investigation.Subscribe(func(value int) error {
 		fmt.Println(value)
 		close(processed)
 		return nil
-	}, func(value int) bool {
+	}, blackboard.WithFilter(func(value int) bool {
 		return value%2 == 0
-	})
+	}))
 	defer participant.Cancel()
 	<-processed
 

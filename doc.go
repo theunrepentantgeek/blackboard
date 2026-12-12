@@ -19,6 +19,13 @@
 // Filtered subscriptions evaluate their predicate before the callback and skip
 // rejected entries only for that participant; retained knowledge is unchanged.
 //
+// Subscribe accepts zero or more functional options: WithFilter adds a typed
+// predicate and WhenComplete adds finalization. Options are applied to a fresh
+// configuration before initializing the subscription. The last option of each
+// kind wins. Nil callbacks, filters, completion functions, or options panic
+// synchronously. A filter for the wrong exact type also panics synchronously
+// during registration, even when followed by a valid replacement.
+//
 // Historical processing is asynchronous and can begin before Subscribe returns.
 // If a callback uses its own subscription handle, publish that handle with a
 // channel or other synchronization before letting the callback access it.

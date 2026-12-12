@@ -15,16 +15,16 @@ func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
 		b := NewBlackBoard()
 		failure := errors.New("cannot process clue")
 		var examined, got []int
-		sub := b.SubscribeWithFilter(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				return failure
 			}
 			return nil
-		}, func(value int) bool {
+		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
 			return true
-		})
+		}))
 		defer sub.Cancel()
 		b.Post(1)
 		b.Post(2)
