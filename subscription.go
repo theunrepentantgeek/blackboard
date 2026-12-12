@@ -38,9 +38,12 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 	if callback == nil {
 		panic("blackboard: nil subscription callback")
 	}
-	cfg := config{messageType: reflect.TypeFor[T]()}
+	cfg := config{
+		messageType: reflect.TypeFor[T](),
+	}
 	for _, option := range options {
 		if option == nil {
+			// A nil option is a development error, not a runtime failure.
 			panic("blackboard: nil subscription option")
 		}
 		option(&cfg)
@@ -65,7 +68,9 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 	h.subscriptions[state] = struct{}{}
 	h.mu.Unlock()
 	go state.run()
-	return Subscription{control: state}
+	return Subscription{
+		control: state,
+	}
 }
 
 // Cancel permanently stops the subscription without waiting for user code.
