@@ -55,7 +55,6 @@ func (b *Blackboard) subscribe[T any](callback func(T) error, filter func(T) boo
 	h.mu.Lock()
 	h.subscriptions[state] = struct{}{}
 	h.mu.Unlock()
-	state.signal()
 	go state.run()
 	return Subscription{control: state}
 }
