@@ -1,0 +1,126 @@
+package blackboard
+
+import (
+	"testing"
+	"testing/synctest"
+
+	. "github.com/onsi/gomega"
+)
+
+func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		b.Post(1)
+		b.Post(2)
+		b.Post(3)
+		var examined, accepted []int
+		sub := b.SubscribeWithFilter(func(value int) error {
+			accepted = append(accepted, value)
+			return nil
+		}, func(value int) bool {
+			examined = append(examined, value)
+			return value%2 == 0
+		})
+		defer sub.Cancel()
+		synctest.Wait()
+		g.Expect(examined).To(Equal([]int{1, 2, 3}))
+		g.Expect(accepted).To(Equal([]int{2}))
+		b.Post(4)
+		b.Post(5)
+		peer, all := capture[int](b)
+		defer peer.Cancel()
+		synctest.Wait()
+		g.Expect(examined).To(Equal([]int{1, 2, 3, 4, 5}))
+		g.Expect(accepted).To(Equal([]int{2, 4}))
+		g.Expect(*all).To(Equal([]int{1, 2, 3, 4, 5}))
+	})
+}
+
+func TestFilterAndCallbackAreSerial(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewGomega(func(message string, _ ...int) {
+			t.Helper()
+			t.Error(message)
+		})
+		b := NewBlackBoard()
+		filterEntered, releaseFilter := make(chan struct{}), make(chan struct{})
+		callbackEntered, releaseCallback := make(chan struct{}), make(chan struct{})
+		var examined, got []int
+		sub := b.SubscribeWithFilter(func(value int) error {
+			got = append(got, value)
+			if value == 1 {
+				close(callbackEntered)
+				<-releaseCallback
+			}
+			return nil
+		}, func(value int) bool {
+			examined = append(examined, value)
+			if value == 1 {
+				close(filterEntered)
+				<-releaseFilter
+			}
+			return true
+		})
+		defer sub.Cancel()
+		b.Post(1)
+		<-filterEntered
+		b.Post(2)
+		synctest.Wait()
+		g.Expect(examined).To(Equal([]int{1}))
+		g.Expect(got).To(BeEmpty())
+		close(releaseFilter)
+		<-callbackEntered
+		synctest.Wait()
+		g.Expect(examined).To(Equal([]int{1}))
+		g.Expect(got).To(Equal([]int{1}))
+		close(releaseCallback)
+		synctest.Wait()
+		g.Expect(examined).To(Equal([]int{1, 2}))
+		g.Expect(got).To(Equal([]int{1, 2}))
+	})
+}
+
+func TestFilterCanPostReentrantly(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		var got []int
+		sub := b.SubscribeWithFilter(func(value int) error {
+			got = append(got, value)
+			return nil
+		}, func(value int) bool {
+			if value == 1 {
+				b.Post(2)
+			}
+			return value == 2
+		})
+		defer sub.Cancel()
+		b.Post(1)
+		synctest.Wait()
+		g.Expect(got).To(Equal([]int{2}))
+	})
+}
+
+func TestCancelWhileFilterIsActive(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		entered, release := make(chan struct{}), make(chan struct{})
+		var got []int
+		sub := b.SubscribeWithFilter(func(value int) error {
+			got = append(got, value)
+			return nil
+		}, func(int) bool {
+			close(entered)
+			<-release
+			return true
+		})
+		b.Post(1)
+		<-entered
+		sub.Cancel()
+		close(release)
+		synctest.Wait()
+		g.Expect(got).To(BeEmpty())
+	})
+}
