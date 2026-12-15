@@ -14,7 +14,7 @@ Existing documentation and tests explicitly assume permanent type sealing and on
 
 **Goals:**
 
-- Represent each point in retained history as exactly one typed fact or completion boundary.
+- Preserve the ordered fact and completion-boundary history without storing a boundary tag alongside every fact.
 - Give source registration, accepted posting, and last-source closure one synchronization order per exact type.
 - Preserve existing callback admission, cancellation, error recovery, shallow assignment, and query snapshot guarantees.
 - Keep each source's lifetime independent while avoiding accounting errors through copied handles.
@@ -28,30 +28,40 @@ Existing documentation and tests explicitly assume permanent type sealing and on
 
 ## Decisions
 
-### 1. Retain a tagged sequence of facts and boundaries
+### 1. Retain fact segments with implicit boundaries
 
-Replace `history[T].entries []T` with a private typed entry sequence, conceptually:
+Replace `history[T].entries []T` with `segments []segment[T]`, using a private slice type:
 
 ```go
-type historyEntry[T any] struct {
-    value    T
-    boundary bool
-}
+type segment[T any] []T
 ```
 
-The explicit tag determines the entry kind; a boundary's unused value field has no meaning. Nil and zero values remain ordinary facts. A subscription cursor indexes this sequence, not a separate fact slice.
+Initialize each newly created exact-type history with one empty segment. Facts append to the final segment. To record a completion boundary, append a new empty segment under the history mutex; the former tail becomes closed and must never receive more facts.
 
-This captures the user's requirement that either a fact or a boundary occupies each retained position. A global completion flag or open-source count alone cannot preserve boundaries after reopening. A separate list of boundary offsets could encode the same information but would require merging two ordered structures during dispatch; one tagged sequence makes that ordering intrinsic.
+The invariant is that every segment except the last is closed, and the last is the writable tail. A boundary exists precisely when a segment has a successor. Merely reaching the end of the tail never implies completion, regardless of the open-source count. Opening a source does not add a segment.
+
+```text
+segments:  [ [a, b], [], [c] ]
+replay:      a, b, boundary, boundary, c, wait
+```
+
+Empty closed segments preserve empty producer lifetimes, including consecutive boundaries. The trailing segment can also be empty, but has no boundary until a successor is appended. Nil and zero values are ordinary facts because no fact value encodes completion.
+
+Use the unexported name `segment[T]` to describe a stored portion of history and avoid confusion with Go's iterator function types `iter.Seq` and `iter.Seq2`. This introduces no public API type.
+
+This replaces the initially proposed tagged fact-or-boundary entries. Tagged entries provide one cursor and contiguous event storage, but every fact pays for a tag and alignment padding, and every boundary reserves space for an unused `T`. Segments store facts as plain `T` values and avoid copying earlier segments when growing the writable tail. A separate boundary-offset index remains rejected because it requires coordinating and merging two ordered structures.
+
+On a typical 64-bit target, each segment header occupies 24 bytes. Ignoring spare capacity and allocator rounding, `N` facts and `B` boundaries require approximately `N * sizeof(T) + 24 * (B + 1)` bytes rather than `(N + B) * sizeof(historyEntry[T])` for tagged entries. Segments generally favor longer runs of facts, while tiny facts and frequent boundaries can favor tagged storage. Multiple backing arrays and unused capacity stranded in closed segments are the principal memory trade-offs. Replay and query remain linear in facts plus boundaries; throughput differences depend on workload rather than an assumed benefit from removing a predictable tag branch.
 
 ### 2. Use shared source state with the history mutex
 
 `board.Open[T]() Source[T]` obtains the existing exact-type history, increments an `openSources` count under its mutex, and returns a value handle containing a pointer to private source state. The state references its history and tracks whether this source has closed. Copying a handle shares that state.
 
-All reads and writes of the source's closed state, the history's source count, and its entries occur under the same history mutex. Avoid a second source mutex and the lock-order complexity it would introduce. The board mutex continues to protect only history lookup and creation.
+All reads and writes of the source's closed state, the history's source count, and its segment headers and facts occur under the same history mutex. Avoid a second source mutex and the lock-order complexity it would introduce. The board mutex continues to protect only history lookup and creation.
 
-`Source[T].Post(T) error` checks that handle's closed state and appends a fact under the history mutex. Closing another source does not affect its eligibility to post. Successful appends signal subscriptions using the existing buffered wake mechanism without executing user code.
+`Source[T].Post(T) error` checks that handle's closed state and appends a fact to the writable tail under the history mutex. Closing another source does not affect its eligibility to post. Successful appends signal subscriptions using the existing buffered wake mechanism without executing user code.
 
-`Source[T].Close()` closes its state once and decrements `openSources`. If the count becomes zero, it appends exactly one boundary and signals subscriptions in the same critical section. Repeated closure cannot decrement again, including if a fresh source has since opened. Opening does not append an entry or synthesize a boundary.
+`Source[T].Close()` closes its state once and decrements `openSources`. If the count becomes zero, it appends exactly one empty segment, thereby recording a boundary, and signals subscriptions in the same critical section. Repeated closure cannot decrement again, including if a fresh source has since opened. Opening does not append a segment or synthesize a boundary.
 
 The following are proposed API defaults, chosen to follow the library's existing handle and error conventions rather than additional user requirements:
 
@@ -79,19 +89,20 @@ With zero open sources, `board.Post[T]` remains legal before the first source li
 
 This follows the requested active-source restriction rather than introducing a permanent prohibition on mixing direct and source-managed contributions.
 
-### 4. Dispatch boundaries as nonterminal history entries
+### 4. Dispatch boundaries at nonterminal segment transitions
 
-Keep the existing per-subscription worker, wake channel, history mutex, and cursor. Remove the subscription's terminal `completed` state and the history's permanent `complete` flag.
+Keep the existing per-subscription worker, wake channel, and history mutex. Replace the single cursor with a segment index and a fact index within that segment, initially both zero. Remove the subscription's terminal `completed` state and the history's permanent `complete` flag.
 
 At each dispatch iteration:
 
-1. Check cancellation and any uncleared message callback error before claiming the next entry.
-2. If caught up, wait using the existing wake mechanism, regardless of source count.
-3. Claim one entry and advance the cursor under the history mutex.
-4. For a fact, retain the current filter and message callback admission rules, including the post-filter cancellation check.
-5. For a boundary, admit its optional completion callback under that same mutex, release the lock, invoke it, and continue the loop after it returns.
+1. Check cancellation and any uncleared message callback error under the history mutex before claiming a fact or boundary.
+2. If a fact remains in the current segment, claim it and advance the fact index. Retain the current filter and message callback admission rules, including the post-filter cancellation check.
+3. Otherwise, if a successor segment exists, advance the segment index, reset the fact index to zero, and admit the optional completion callback in that same critical section. Release the lock, invoke the callback, and continue after it returns.
+4. Otherwise, the cursor has reached the end of the writable tail. Wait using the existing wake mechanism, regardless of source count, without generating completion.
 
-Advancing over a boundary with no completion callback still leaves the worker active. Only cancellation removes a normal live subscription from the history's subscription set and permits its worker to exit. Worker cleanup must not run at a boundary.
+Advancing to the next segment before invoking the callback prevents replaying the same boundary. Empty closed segments each produce their own transition, while an empty tail produces none. Crossing a boundary with no completion callback still leaves the worker active. Only cancellation removes a normal live subscription from the history's subscription set and permits its worker to exit. Worker cleanup must not run at a boundary.
+
+Read segment headers and cursor positions under the history mutex; do not retain pointers to headers across unlocks because appending facts or segments can replace backing arrays.
 
 Completion callbacks run serially with that subscription's filters and message callbacks, outside library locks. A callback can query, post where permitted, subscribe, open or close sources, or cancel itself through safely published handles. Any history appended by reentrant operations is processed later in sequence.
 
@@ -108,9 +119,9 @@ Cancellation remains distinct from completion: it synthesizes no boundary or not
 
 ### 5. Keep queries fact-only
 
-Under the history mutex, construct an independent `[]T` snapshot from fact entries only. Release the mutex before evaluating the required predicate. Reuse the current in-place result filtering and reference-clearing approach on that private snapshot.
+Under the history mutex, concatenate the segments in order into an independent `[]T` snapshot. Empty segments contribute no candidates. Release the mutex before evaluating the required predicate. Reuse the current in-place result filtering and reference-clearing approach on that private snapshot.
 
-Do not expose boundary wrappers or invoke predicates with a boundary's unused zero value. Snapshot membership, append order, duplicates, nil values, shallow references, panic propagation, and independence from subscription progress remain unchanged. Querying does not consume boundaries or change source accounting.
+Do not expose segment structure or synthesize values for implicit boundaries. Snapshot membership, append order, duplicates, nil values, shallow references, panic propagation, and independence from subscription progress remain unchanged. Querying does not consume boundaries or change source accounting.
 
 ### 6. Migrate completion consumers explicitly
 
@@ -127,13 +138,15 @@ Tests using `testing/synctest` must explicitly cancel subscriptions that previou
 - [Subscriptions now live indefinitely after completion] -> Require explicit owner cancellation in documentation, examples, and tests; retain nonblocking cancellation and worker cleanup.
 - [Historical completion callbacks repeat side effects during late replay] -> Document that every boundary is replayed, and demonstrate repeat-safe consumers rather than collapsing history.
 - [Existing consumers close output channels on completion] -> Mark the semantic break prominently and remove unsafe examples. A boundary alone no longer guarantees there will be no later delivery.
-- [Boundary entries increase retained memory, including empty lifetimes] -> Accept this as part of cause-lifetime history; preserve every boundary instead of coalescing them.
+- [Frequent short or empty lifetimes increase segment-header overhead and nonempty segments add backing-array allocations] -> Accept one segment per boundary plus the writable tail to preserve all replay semantics; do not claim a universal memory or CPU improvement.
+- [Closed segments strand unused fact capacity that later contributions cannot reuse] -> Record this trade-off rather than introducing copying or compaction on closure; keep memory behavior simple and cause-scoped.
+- [Exhausting the writable tail is mistaken for completion] -> Require a successor segment before admitting a boundary and cover empty tails, direct-post-only histories, and consecutive empty lifetimes in focused tests.
 - [Crossing a boundary accidentally clears errors, unregisters a worker, or changes cancellation admission] -> Cover ordered recovery, reopening while blocked, and cancellation around completion callbacks with deterministic tests.
 
 ## Migration Plan
 
-1. Introduce tagged history and source state, replacing permanent type sealing and adjusting query snapshot extraction.
-2. Convert subscription dispatch to consume boundaries without exiting while preserving cancellation and error admission semantics.
+1. Introduce segmented history and source state, replacing permanent type sealing and flattening segment contents for query snapshots.
+2. Convert subscription dispatch to use segment/fact cursors and consume implicit boundaries without exiting while preserving cancellation and error admission semantics.
 3. Replace directly affected completion tests and migrate existing `Complete` call sites in tests and examples to explicit source ownership and subscription cancellation.
 4. Update exported API documentation and README examples to describe the breaking contract and producer registration timing.
 5. Run formatting, tests, race checks, and vet as listed in `tasks.md` before release.
