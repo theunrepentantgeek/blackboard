@@ -37,7 +37,7 @@ func TestCompleteEmptyTypeAndRepeatedCalls(t *testing.T) {
 	}
 	callers.Wait()
 	g.Expect(errors.Is(b.Post(1), ErrTypeComplete)).To(BeTrue())
-	g.Expect(retained[int](b)).To(BeEmpty())
+	g.Expect(b.Query(func(int) bool { return true })).To(BeEmpty())
 }
 
 func TestCompletePreservesExactTypeAndBoardIsolation(t *testing.T) {

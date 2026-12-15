@@ -3,6 +3,7 @@ package blackboard
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 )
 
@@ -40,6 +41,35 @@ func (b *Blackboard) Post[T any](message T) error {
 		sub.signal()
 	}
 	return nil
+}
+
+// Query returns matching retained entries of the exact type argument T,
+// preserving append order and duplicates, including after T is completed.
+// It copies candidates under the history lock, then evaluates predicate once per
+// candidate, serially on the calling goroutine, outside library locks.
+// Posts after the snapshot are excluded, including posts made by predicate.
+// The result has independent slice storage, but referenced data is not deep-copied.
+// Callers must synchronize mutation of shared referenced data and predicate state.
+// Query does not consume history or change subscription progress.
+// A nil predicate or invalid board panics synchronously; predicate panics propagate.
+// Query is safe for concurrent use with other board and subscription operations.
+func (b *Blackboard) Query[T any](predicate func(T) bool) []T {
+	if predicate == nil {
+		panic("blackboard: nil query predicate")
+	}
+	h := b.history[T]()
+	h.mu.Lock()
+	candidates := slices.Clone(h.entries)
+	h.mu.Unlock()
+
+	matches := candidates[:0]
+	for _, candidate := range candidates {
+		if predicate(candidate) {
+			matches = append(matches, candidate)
+		}
+	}
+	clear(candidates[len(matches):])
+	return matches
 }
 
 // Complete permanently seals the exact type argument T on this board.

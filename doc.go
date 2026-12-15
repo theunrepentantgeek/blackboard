@@ -6,6 +6,16 @@
 // All history is retained in memory, so memory usage grows with contributions.
 // There is no persistence, eviction, retention cap, or reset operation.
 //
+// Query synchronously filters a snapshot of all retained entries for its exact
+// type, including completed types, preserving append order and duplicates.
+// It copies candidates under the history lock, then evaluates its required
+// predicate once per candidate on the calling goroutine, outside library locks.
+// Later posts are excluded, including posts made by the predicate. Query does
+// not consume history or change subscription progress. Its result has independent
+// slice storage, but referenced data is shared: callers must synchronize mutation
+// of that data and any predicate state shared between concurrent queries.
+// A nil predicate or invalid board panics synchronously; predicate panics propagate.
+//
 // Post returns nil when an entry is accepted. Complete[T] permanently seals only
 // the exact type T on that board, even with no entries; later posts return an
 // error matching ErrTypeComplete through errors.Is without appending.
