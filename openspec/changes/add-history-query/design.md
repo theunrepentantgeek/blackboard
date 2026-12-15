@@ -70,7 +70,11 @@ Query does not register subscriptions, signal workers, touch cursors, or wait fo
 
 Add focused tests in `query_test.go`, reusing the existing Gomega and `testing/synctest` patterns. Use channel barriers, not sleeps, to hold a predicate after capture while a same-type post and completion finish; verify the new post is absent from the outer result but present in a later query.
 
-Cover ordered duplicates, exact-type and board isolation, nil values, empty/no-match results, completed histories, result storage independence and shallow references, validation and panic propagation, nested queries, and queries from subscription callbacks. Include a focused concurrent workload for queries with posts, completion, and subscription controls under the race detector. Do not rewrite existing tests or replace the internal `retained` helper.
+Cover ordered duplicates, exact-type and board isolation, nil values, empty/no-match results, completed histories, result storage independence and shallow references, validation and panic propagation, nested queries, and queries from subscription callbacks. Include a focused concurrent workload for queries with posts, completion, and subscription controls under the race detector.
+
+Once Query's own tests pass against known posted values, migrate the history assertions in the five posting tests in `blackboard_test.go` and `TestCompleteEmptyTypeAndRepeatedCalls` in `completion_test.go` to Query with an always-true predicate. Preserve their existing expectations, then remove `retained[T]` and the unused `slices` import from `blackboard_test.go`. This tests observable behavior without coupling those tests to history storage or locking.
+
+Keep the private subscription-registration checks in `options_test.go` and `validation_test.go`: Query cannot reveal whether invalid registration left a subscription behind. Keep existing subscription replay tests unchanged as an independent observation path, and never derive Query's expected results from another query. No broader test refactoring is included.
 
 ## Risks / Trade-offs
 
