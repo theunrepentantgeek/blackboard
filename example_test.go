@@ -8,6 +8,21 @@ import (
 	"github.com/theunrepentantgeek/blackboard"
 )
 
+func ExampleBlackboard_Query() {
+	board := blackboard.NewBlackBoard()
+	for _, value := range []int{3, 2, 3, 4} {
+		if err := board.Post(value); err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+	board.Complete[int]()
+	odd := board.Query(func(value int) bool { return value%2 != 0 })
+	fmt.Println(odd)
+
+	// Output: [3 3]
+}
+
 func ExampleBlackboard_Subscribe() {
 	run := func() error {
 		type Clue struct{ Description string }

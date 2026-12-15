@@ -1,7 +1,6 @@
 package blackboard
 
 import (
-	"slices"
 	"sync"
 	"testing"
 
@@ -14,7 +13,7 @@ func TestPostRetainsHistory(t *testing.T) {
 	b.Post(3)
 	b.Post(3)
 	b.Post(5)
-	g.Expect(retained[int](b)).To(Equal([]int{3, 3, 5}))
+	g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{3, 3, 5}))
 }
 
 func TestPostSeparatesCausesAndExactTypes(t *testing.T) {
@@ -24,9 +23,9 @@ func TestPostSeparatesCausesAndExactTypes(t *testing.T) {
 	first.Post("ordinary")
 	first.Post(clue("distinct"))
 	second.Post("another cause")
-	g.Expect(retained[string](first)).To(Equal([]string{"ordinary"}))
-	g.Expect(retained[clue](first)).To(Equal([]clue{"distinct"}))
-	g.Expect(retained[string](second)).To(Equal([]string{"another cause"}))
+	g.Expect(first.Query(func(string) bool { return true })).To(Equal([]string{"ordinary"}))
+	g.Expect(first.Query(func(clue) bool { return true })).To(Equal([]clue{"distinct"}))
+	g.Expect(second.Query(func(string) bool { return true })).To(Equal([]string{"another cause"}))
 }
 
 func TestPostPreservesInterfaceTypesAndNilValues(t *testing.T) {
@@ -37,8 +36,8 @@ func TestPostPreservesInterfaceTypesAndNilValues(t *testing.T) {
 	b.Post[any](value)
 	b.Post[any](nil)
 	b.Post[*record](nil)
-	g.Expect(retained[any](b)).To(Equal([]any{value, nil}))
-	g.Expect(retained[*record](b)).To(Equal([]*record{nil}))
+	g.Expect(b.Query(func(any) bool { return true })).To(Equal([]any{value, nil}))
+	g.Expect(b.Query(func(*record) bool { return true })).To(Equal([]*record{nil}))
 }
 
 func TestPostUsesAssignmentSemantics(t *testing.T) {
@@ -47,7 +46,7 @@ func TestPostUsesAssignmentSemantics(t *testing.T) {
 	value := []int{1}
 	b.Post(value)
 	value[0] = 2
-	g.Expect(retained[[]int](b)).To(Equal([][]int{{2}}))
+	g.Expect(b.Query(func([]int) bool { return true })).To(Equal([][]int{{2}}))
 }
 
 func TestPostConcurrent(t *testing.T) {
@@ -62,7 +61,7 @@ func TestPostConcurrent(t *testing.T) {
 	for i := range want {
 		want[i] = i
 	}
-	g.Expect(retained[int](b)).To(ConsistOf(want))
+	g.Expect(b.Query(func(int) bool { return true })).To(ConsistOf(want))
 }
 
 func TestPostRejectsInvalidBoards(t *testing.T) {
@@ -72,11 +71,4 @@ func TestPostRejectsInvalidBoards(t *testing.T) {
 			g.Expect(func() { b.Post(1) }).To(Panic())
 		})
 	}
-}
-
-func retained[T any](b *Blackboard) []T {
-	h := b.history[T]()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return slices.Clone(h.entries)
 }

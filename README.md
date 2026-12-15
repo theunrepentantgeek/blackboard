@@ -59,6 +59,8 @@ posts; each participant drains its history before receiving completion.
 ## Features
 
 - **Typed knowledge:** each exact Go type has its own history and completion state.
+- **Synchronous queries:** `Query` filters a snapshot of retained entries without
+  creating a subscription or tracking a cursor.
 - **Late participation:** subscribers replay retained entries before following new ones.
 - **Independent processing:** each subscription runs serially on its own goroutine;
   a slow participant does not block posting or other participants.
@@ -74,6 +76,7 @@ posts; each participant drains its history before receiving completion.
 | --- | --- |
 | `blackboard.NewBlackBoard()` | Create an independent board. The zero value is invalid; do not copy a board. |
 | `board.Post(message)` | Append under the inferred exact type, or supply an explicit type argument with `board.Post[T](message)`. |
+| `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's message type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
 | `board.Complete[T]()` | Permanently seal type `T`. Idempotent; does not wait for participants or seal other types. |
@@ -85,6 +88,15 @@ posts; each participant drains its history before receiving completion.
 Posting to a sealed type returns an error matching `blackboard.ErrTypeComplete`
 through `errors.Is`. Entries are delivered in append order within each type;
 different types have no shared delivery order.
+
+Queries work on open and completed types. Candidates are copied under the type's
+history lock, then the predicate runs once per candidate on the calling goroutine,
+outside library locks. Posts after the snapshot, including posts made by the
+predicate, are excluded. Queries do not consume history or affect subscriptions.
+A nil query predicate panics; use an always-true predicate to select all entries.
+The result has independent slice storage but shares referenced data with posted
+values. Synchronize mutations of that data and predicate state shared by concurrent
+queries; a snapshot fixes membership, not the contents of referenced objects.
 
 Options are applied in order; the last option of each kind wins. Nil callbacks,
 filters, completion functions, or options panic synchronously, as does registering
@@ -102,4 +114,4 @@ their workers to exit. Release board and handle references when finished so
 retained knowledge can be reclaimed.
 
 See [package documentation](doc.go) for the full lifecycle and concurrency contract,
-and [examples](example_test.go) for filtering, error recovery, and completion.
+and [examples](example_test.go) for queries, filtering, error recovery, and completion.
