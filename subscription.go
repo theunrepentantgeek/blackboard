@@ -20,17 +20,18 @@ type subscriptionState[T any] struct {
 	filter       func(T) bool
 	whenComplete func()
 	wake         chan struct{}
-	cursor       int
+	segmentIndex int
+	factIndex    int
 	canceled     bool
-	completed    bool
 	failure      error
 }
 
 // Subscribe starts asynchronous, serial processing of all retained and future
 // messages posted under the exact type argument T. Historical processing does
 // not require another post, and can begin before Subscribe returns.
-// Once T is completed and its retained entries are consumed without an uncleared
-// error, the optional completion callback runs and the subscription exits.
+// Each retained completion boundary invokes the optional completion callback
+// after earlier facts and errors are processed. Boundaries do not terminate the
+// subscription; its owner must call Cancel, including after completion callbacks.
 // Options configure filtering and completion; with no options every entry is
 // delivered. A nil callback, nil option, mismatched filter type, or invalid board
 // panics synchronously without starting a worker.
@@ -92,8 +93,7 @@ func (s Subscription) Error() error {
 
 // ClearError clears a stored error and resumes after the failed entry.
 // The failed entry is not replayed, and no new post is needed to resume.
-// It has no effect when no error is stored or the subscription is canceled or
-// completed.
+// It has no effect when no error is stored or the subscription is canceled.
 func (s Subscription) ClearError() {
 	s.validControl().clearError()
 }
@@ -116,7 +116,7 @@ func (s *subscriptionState[T]) cancel() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if s.canceled || s.completed {
+	if s.canceled {
 		return
 	}
 	s.canceled = true
@@ -134,7 +134,7 @@ func (s *subscriptionState[T]) clearError() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if s.canceled || s.completed || s.failure == nil {
+	if s.canceled || s.failure == nil {
 		return
 	}
 	s.failure = nil
@@ -159,22 +159,22 @@ func (s *subscriptionState[T]) run() {
 			<-s.wake
 			continue
 		}
-		if s.cursor == len(h.entries) {
-			if h.complete {
-				s.completed = true
-				delete(h.subscriptions, s)
+		if s.factIndex == len(h.segments[s.segmentIndex]) {
+			if s.segmentIndex+1 < len(h.segments) {
+				s.segmentIndex++
+				s.factIndex = 0
 				h.mu.Unlock()
 				if s.whenComplete != nil {
 					s.whenComplete()
 				}
-				return
+				continue
 			}
 			h.mu.Unlock()
 			<-s.wake
 			continue
 		}
-		message := h.entries[s.cursor]
-		s.cursor++
+		message := h.segments[s.segmentIndex][s.factIndex]
+		s.factIndex++
 		h.mu.Unlock()
 
 		if s.filter != nil {

@@ -2,6 +2,7 @@ package blackboard
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -9,69 +10,64 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestCompleteRejectsLaterPosts(t *testing.T) {
+func TestCompletionReplaysEveryBoundary(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		sub, got := capture[int](b)
+		entered, release := make(chan struct{}), make(chan struct{})
+		var got, replay []int
+		sub := b.Subscribe(func(value int) error {
+			got = append(got, value)
+			if value == 1 {
+				close(entered)
+				<-release
+			}
+			return nil
+		}, WhenComplete(func() { got = append(got, -1) }))
 		defer sub.Cancel()
-		b.Complete[int]()
-		b.Complete[int]()
-		g.Expect(errors.Is(b.Post(2), ErrTypeComplete)).To(BeTrue())
-		late, replay := capture[int](b)
+		first := b.Open[int]()
+		g.Expect(first.Post(1)).To(Succeed())
+		<-entered
+		first.Close()
+		second := b.Open[int]()
+		g.Expect(second.Post(2)).To(Succeed())
+		second.Close()
+		b.Open[int]().Close()
+		b.Open[int]().Close()
+		late := b.Subscribe(func(value int) error {
+			replay = append(replay, value)
+			return nil
+		}, WhenComplete(func() { replay = append(replay, -1) }))
 		defer late.Cancel()
+		close(release)
 		synctest.Wait()
-		g.Expect(*got).To(Equal([]int{1}))
-		g.Expect(*replay).To(Equal([]int{1}))
+		g.Expect(got).To(Equal([]int{1, -1, 2, -1, -1, -1}))
+		g.Expect(replay).To(Equal(got))
 	})
 }
 
-func TestCompleteEmptyTypeAndRepeatedCalls(t *testing.T) {
-	g := NewWithT(t)
-	b := NewBlackBoard()
-	b.Complete[int]()
-	var callers sync.WaitGroup
-	for range 20 {
-		callers.Go(func() { b.Complete[int]() })
-	}
-	callers.Wait()
-	g.Expect(errors.Is(b.Post(1), ErrTypeComplete)).To(BeTrue())
-	g.Expect(b.Query(func(int) bool { return true })).To(BeEmpty())
-}
-
-func TestCompletePreservesExactTypeAndBoardIsolation(t *testing.T) {
-	type clue string
-	tests := map[string]func(*Blackboard) (error, error){
-		"defined type": func(b *Blackboard) (error, error) {
-			b.Complete[clue]()
-			return b.Post(clue("sealed")), b.Post("open")
-		},
-		"interface type": func(b *Blackboard) (error, error) {
-			b.Complete[any]()
-			value := new(int)
-			return b.Post[any](value), b.Post(value)
-		},
-		"another board": func(b *Blackboard) (error, error) {
-			b.Complete[int]()
-			return b.Post(1), NewBlackBoard().Post(1)
-		},
-	}
-	for name, exercise := range tests {
-		t.Run(name, func(t *testing.T) {
-			g := NewWithT(t)
-			rejected, accepted := exercise(NewBlackBoard())
-			g.Expect(errors.Is(rejected, ErrTypeComplete)).To(BeTrue())
-			g.Expect(accepted).To(Succeed())
-		})
-	}
-}
-
-func TestCompleteRejectsInvalidBoards(t *testing.T) {
-	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
-		t.Run(name, func(t *testing.T) {
-			g := NewWithT(t)
-			g.Expect(func() { b.Complete[int]() }).To(Panic())
+func TestCompletionDoesNotInferBoundaryFromIdleTail(t *testing.T) {
+	for _, post := range []bool{false, true} {
+		t.Run(fmt.Sprint(post), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
+				b := NewBlackBoard()
+				completions := 0
+				sub := b.Subscribe(func(int) error { return nil },
+					WhenComplete(func() { completions++ }))
+				defer sub.Cancel()
+				if post {
+					g.Expect(b.Post(0)).To(Succeed())
+				}
+				synctest.Wait()
+				g.Expect(completions).To(BeZero())
+				source := b.Open[int]()
+				synctest.Wait()
+				g.Expect(completions).To(BeZero())
+				source.Close()
+				synctest.Wait()
+				g.Expect(completions).To(Equal(1))
+			})
 		})
 	}
 }
@@ -80,7 +76,8 @@ func TestCompletionDrainsBeforeNotification(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		b.Post(1)
+		source := b.Open[int]()
+		source.Post(1)
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
 		completions := 0
@@ -96,9 +93,9 @@ func TestCompletionDrainsBeforeNotification(t *testing.T) {
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))
 		g.Expect(completions).To(BeZero())
-		b.Post(2)
+		source.Post(2)
 		<-entered
-		b.Complete[int]()
+		source.Close()
 		synctest.Wait()
 		beforeRelease := completions
 		close(release)
@@ -106,7 +103,7 @@ func TestCompletionDrainsBeforeNotification(t *testing.T) {
 		g.Expect(beforeRelease).To(BeZero())
 		g.Expect(got).To(Equal([]int{1, 2}))
 		g.Expect(completions).To(Equal(1))
-		b.Complete[int]()
+		source.Close()
 		sub.ClearError()
 		sub.Cancel()
 		synctest.Wait()
@@ -133,47 +130,56 @@ func TestCompletionLateAndEmptyHistory(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+				source := b.Open[int]()
 				for _, value := range tc.entries {
-					b.Post(value)
+					source.Post(value)
 				}
 				if tc.late {
-					b.Complete[int]()
+					source.Close()
 				}
-				var got []int
+				var got, examined []int
 				completions := 0
 				sub := b.Subscribe(func(value int) error {
 					got = append(got, value)
 					return nil
-				}, WithFilter(func(int) bool { return !tc.rejectAll }),
+				}, WithFilter(func(value int) bool {
+					examined = append(examined, value)
+					return !tc.rejectAll
+				}),
 					WhenComplete(func() { completions++ }))
 				defer sub.Cancel()
 				synctest.Wait()
 				if !tc.late {
 					g.Expect(completions).To(BeZero())
-					b.Complete[int]()
+					source.Close()
 					synctest.Wait()
 				}
 				g.Expect(got).To(Equal(tc.want))
+				g.Expect(examined).To(Equal(tc.entries))
 				g.Expect(completions).To(Equal(1))
 			})
 		})
 	}
 }
 
-func TestCompletionWithoutNotificationExits(t *testing.T) {
+func TestCompletionWithoutNotificationContinues(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		b.Post(1)
 		var got []int
-		b.Subscribe(func(value int) error {
+		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			return nil
 		})
-		b.Complete[int]()
+		defer sub.Cancel()
+		b.Open[int]().Close()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))
-		// The bubble cannot finish unless the worker exits without cancellation.
+		g.Expect(b.Post(2)).To(Succeed())
+		b.Open[int]().Close()
+		synctest.Wait()
+		g.Expect(got).To(Equal([]int{1, 2}))
 	})
 }
 
@@ -192,17 +198,19 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+				source := b.Open[int]()
 				for _, value := range tc.entries {
-					b.Post(value)
+					source.Post(value)
 				}
 				if tc.late {
-					b.Complete[int]()
+					source.Close()
 				}
 				failure := errors.New("cannot process final entry")
-				var got, examined []int
+				var got, examined, events []int
 				completions := 0
 				sub := b.Subscribe(func(value int) error {
 					got = append(got, value)
+					events = append(events, value)
 					if value == 1 {
 						return failure
 					}
@@ -210,21 +218,29 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 				}, WithFilter(func(value int) bool {
 					examined = append(examined, value)
 					return true
-				}), WhenComplete(func() { completions++ }))
+				}), WhenComplete(func() {
+					completions++
+					events = append(events, -1)
+				}))
 				defer sub.Cancel()
 				synctest.Wait()
-				b.Complete[int]()
+				source.Close()
+				later := b.Open[int]()
+				g.Expect(later.Post(3)).To(Succeed())
+				later.Close()
 				synctest.Wait()
 				g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 				g.Expect(got).To(Equal([]int{1}))
 				g.Expect(examined).To(Equal([]int{1}))
 				g.Expect(completions).To(BeZero())
+				g.Expect(events).To(Equal([]int{1}))
 				sub.ClearError()
 				synctest.Wait()
 				g.Expect(sub.Error()).To(Succeed())
-				g.Expect(got).To(Equal(tc.entries))
-				g.Expect(examined).To(Equal(tc.entries))
-				g.Expect(completions).To(Equal(1))
+				g.Expect(got).To(Equal(append(tc.entries, 3)))
+				g.Expect(examined).To(Equal(append(tc.entries, 3)))
+				g.Expect(completions).To(Equal(2))
+				g.Expect(events).To(Equal(append(append([]int{}, tc.entries...), -1, 3, -1)))
 			})
 		})
 	}
@@ -234,6 +250,7 @@ func TestCompletionDoesNotBlockPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
+		source := b.Open[int]()
 		entered, release := make(chan struct{}), make(chan struct{})
 		slowCompletions, fastCompletions := 0, 0
 		slow := b.Subscribe(func(int) error {
@@ -242,7 +259,7 @@ func TestCompletionDoesNotBlockPeer(t *testing.T) {
 			return nil
 		}, WhenComplete(func() { slowCompletions++ }))
 		defer slow.Cancel()
-		b.Post(1)
+		source.Post(1)
 		<-entered
 		var got []int
 		fast := b.Subscribe(func(value int) error {
@@ -250,7 +267,7 @@ func TestCompletionDoesNotBlockPeer(t *testing.T) {
 			return nil
 		}, WhenComplete(func() { fastCompletions++ }))
 		defer fast.Cancel()
-		b.Complete[int]()
+		source.Close()
 		synctest.Wait()
 		fastBeforeRelease, slowBeforeRelease := fastCompletions, slowCompletions
 		close(release)
@@ -269,6 +286,7 @@ func TestCompletionSuppressedByCancel(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+				source := b.Open[int]()
 				entered, release := make(chan struct{}), make(chan struct{})
 				failure := errors.New("paused")
 				completions, callbacks := 0, 0
@@ -290,7 +308,7 @@ func TestCompletionSuppressedByCancel(t *testing.T) {
 					return true
 				}), WhenComplete(func() { completions++ }))
 				if phase != "idle" {
-					b.Post(1)
+					source.Post(1)
 				}
 				if phase == "filter" || phase == "callback" {
 					<-entered
@@ -299,9 +317,9 @@ func TestCompletionSuppressedByCancel(t *testing.T) {
 				// Keep an idle worker from admitting completion before cancellation.
 				if phase == "idle" {
 					sub.Cancel()
-					b.Complete[int]()
+					source.Close()
 				} else {
-					b.Complete[int]()
+					source.Close()
 					sub.Cancel()
 				}
 				close(release)
@@ -341,7 +359,7 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 			<-release
 			finished++
 		}))
-		b.Complete[int]()
+		b.Open[int]().Close()
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
 		canceled := make(chan struct{})
@@ -357,7 +375,7 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 		synctest.Wait()
 		sub.Cancel()
 		sub.ClearError()
-		b.Complete[int]()
+		b.Open[int]().Close()
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
 		g.Expect(finished).To(Equal(1))
@@ -369,21 +387,23 @@ func TestCompletionConcurrentPostAndSubscribe(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		g.Expect(b.Post(-1)).To(Succeed())
+		source := b.Open[int]()
 		start := make(chan struct{})
 		var work sync.WaitGroup
 		postErrors := make([]error, 50)
 		values := make([][]int, 10)
 		completions := make([]int, len(values))
+		subs := make([]Subscription, len(values))
 		for i := range postErrors {
 			work.Go(func() {
 				<-start
-				postErrors[i] = b.Post(i)
+				postErrors[i] = source.Post(i)
 			})
 		}
 		for i := range values {
 			work.Go(func() {
 				<-start
-				b.Subscribe(func(value int) error {
+				subs[i] = b.Subscribe(func(value int) error {
 					values[i] = append(values[i], value)
 					return nil
 				}, WhenComplete(func() { completions[i]++ }))
@@ -392,19 +412,24 @@ func TestCompletionConcurrentPostAndSubscribe(t *testing.T) {
 		for range 10 {
 			work.Go(func() {
 				<-start
-				b.Complete[int]()
+				source.Close()
 			})
 		}
 		close(start)
 		work.Wait()
-		g.Expect(errors.Is(b.Post(100), ErrTypeComplete)).To(BeTrue())
+		defer func() {
+			for _, sub := range subs {
+				sub.Cancel()
+			}
+		}()
+		g.Expect(source.Post(100)).To(MatchError(ErrSourceClosed))
 		synctest.Wait()
 		accepted := []int{-1}
 		for value, err := range postErrors {
 			if err == nil {
 				accepted = append(accepted, value)
 			} else {
-				g.Expect(errors.Is(err, ErrTypeComplete)).To(BeTrue())
+				g.Expect(errors.Is(err, ErrSourceClosed)).To(BeTrue())
 			}
 		}
 		for i, got := range values {
@@ -420,41 +445,93 @@ func TestCompletionCallbackReentrant(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		b.Post(1)
-		b.Complete[int]()
+		b.Open[int]().Close()
 		ready := make(chan struct{})
-		var sub Subscription
-		var replay []int
+		var sub, late, otherSub Subscription
+		var got, replay []int
 		var other []string
-		var controlError, rejectedPost, acceptedPost error
+		var controlError, acceptedPost, sourcePost error
 		completions, replayCompletions, otherCompletions := 0, 0, 0
-		sub = b.Subscribe(func(int) error { return nil }, WhenComplete(func() {
+		sub = b.Subscribe(func(value int) error {
+			got = append(got, value)
+			return nil
+		}, WhenComplete(func() {
 			<-ready
 			completions++
 			controlError = sub.Error()
 			sub.ClearError()
 			sub.Cancel()
-			rejectedPost = b.Post(2)
+			fresh := b.Open[int]()
+			sourcePost = fresh.Post(2)
+			fresh.Close()
 			acceptedPost = b.Post("done")
-			b.Complete[int]()
-			b.Subscribe(func(value int) error {
+			late = b.Subscribe(func(value int) error {
 				replay = append(replay, value)
 				return nil
 			}, WhenComplete(func() { replayCompletions++ }))
-			b.Complete[string]()
-			b.Subscribe(func(value string) error {
+			b.Open[string]().Close()
+			otherSub = b.Subscribe(func(value string) error {
 				other = append(other, value)
 				return nil
 			}, WhenComplete(func() { otherCompletions++ }))
 		}))
+		defer sub.Cancel()
 		close(ready)
 		synctest.Wait()
+		defer late.Cancel()
+		defer otherSub.Cancel()
 		g.Expect(controlError).To(Succeed())
-		g.Expect(errors.Is(rejectedPost, ErrTypeComplete)).To(BeTrue())
+		g.Expect(sourcePost).To(Succeed())
 		g.Expect(acceptedPost).To(Succeed())
-		g.Expect(replay).To(Equal([]int{1}))
+		g.Expect(got).To(Equal([]int{1}))
+		g.Expect(replay).To(Equal([]int{1, 2}))
 		g.Expect(other).To(Equal([]string{"done"}))
 		g.Expect(completions).To(Equal(1))
-		g.Expect(replayCompletions).To(Equal(1))
+		g.Expect(replayCompletions).To(Equal(2))
 		g.Expect(otherCompletions).To(Equal(1))
+	})
+}
+
+func TestCompletionCallbackSerializesReentrantLifetime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		g.Expect(b.Post(1)).To(Succeed())
+		entered, release := make(chan struct{}), make(chan struct{})
+		var events, peerEvents, snapshot []int
+		var postError error
+		completions := 0
+		sub := b.Subscribe(func(value int) error {
+			events = append(events, value)
+			return nil
+		}, WhenComplete(func() {
+			completions++
+			events = append(events, -1)
+			if completions == 1 {
+				fresh := b.Open[int]()
+				postError = fresh.Post(2)
+				fresh.Close()
+				snapshot = b.Query(func(int) bool { return true })
+				close(entered)
+				<-release
+				events = append(events, -2)
+			}
+		}))
+		defer sub.Cancel()
+		peer := b.Subscribe(func(value int) error {
+			peerEvents = append(peerEvents, value)
+			return nil
+		}, WhenComplete(func() { peerEvents = append(peerEvents, -1) }))
+		defer peer.Cancel()
+		b.Open[int]().Close()
+		<-entered
+		synctest.Wait()
+		g.Expect(postError).To(Succeed())
+		g.Expect(snapshot).To(Equal([]int{1, 2}))
+		g.Expect(events).To(Equal([]int{1, -1}))
+		g.Expect(peerEvents).To(Equal([]int{1, -1, 2, -1}))
+		close(release)
+		synctest.Wait()
+		g.Expect(events).To(Equal([]int{1, -1, -2, 2, -1}))
 	})
 }

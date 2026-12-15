@@ -16,6 +16,7 @@ type config struct {
 // WithFilter processes an entry only when predicate accepts it.
 // The predicate runs once per entry, before its callback, on the same worker.
 // Rejected entries advance only this subscription; retained history is unchanged.
+// Completion boundaries are never passed to or suppressed by the predicate.
 // A nil predicate panics synchronously. A predicate for a different exact message
 // type causes Subscribe to panic synchronously, even if a later option replaces it.
 func WithFilter[T any](predicate func(T) bool) SubscriptionOption {
@@ -31,10 +32,13 @@ func WithFilter[T any](predicate func(T) bool) SubscriptionOption {
 	}
 }
 
-// WhenComplete configures a callback for when a completed type's history is
-// drained by this subscription, including late replay and filtered-out entries.
-// It runs once on the subscription's worker, after message callbacks return and
-// their errors are cleared. Cancellation suppresses it unless already admitted.
+// WhenComplete configures a callback for every retained last-source closure
+// boundary, including historical replay, empty lifetimes, and filtered-out facts.
+// It runs serially on the subscription's worker outside library locks, after
+// earlier message callbacks return and their errors are cleared.
+// The subscription continues afterward until explicitly canceled: a boundary
+// does not permit permanent output closure. Cancellation suppresses notifications
+// unless already admitted.
 // A nil callback panics synchronously.
 func WhenComplete(callback func()) SubscriptionOption {
 	if callback == nil {
