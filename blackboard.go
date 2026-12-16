@@ -3,12 +3,12 @@ package blackboard
 import (
 	"errors"
 	"reflect"
-	"slices"
 	"sync"
 )
 
-// ErrTypeComplete is returned when posting to a completed message type.
-var ErrTypeComplete = errors.New("blackboard: message type is complete")
+// ErrSourcesOpen is returned by direct board posting while sources for that
+// exact type are open. Post through an open source instead.
+var ErrSourcesOpen = errors.New("blackboard: message type has open sources")
 
 // Blackboard retains typed knowledge for one application-defined cause.
 // Construct it with NewBlackBoard; the zero value and nil receiver are invalid.
@@ -27,24 +27,23 @@ func NewBlackBoard() *Blackboard {
 // Messages are retained for the board's lifetime without eviction or persistence.
 // Posting uses ordinary Go assignment: referenced data is not deep-copied.
 // Callers must synchronize subsequent mutation of shared referenced data.
-// Post returns ErrTypeComplete without appending if T has been completed.
-// Post is safe for concurrent use, including with Complete.
+// Post returns ErrSourcesOpen without appending while any source for T is open.
+// With no open sources, posting is allowed and creates no completion boundary.
+// Post is safe for concurrent use with all board and source operations.
 func (b *Blackboard) Post[T any](message T) error {
 	h := b.history[T]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.complete {
-		return ErrTypeComplete
+	if h.openSources != 0 {
+		return ErrSourcesOpen
 	}
-	h.entries = append(h.entries, message)
-	for sub := range h.subscriptions {
-		sub.signal()
-	}
+	h.append(message)
 	return nil
 }
 
 // Query returns matching retained entries of the exact type argument T,
-// preserving append order and duplicates, including after T is completed.
+// preserving append order and duplicates across source lifetimes.
+// Completion boundaries are neither returned nor passed to predicate.
 // It copies candidates under the history lock, then evaluates predicate once per
 // candidate, serially on the calling goroutine, outside library locks.
 // Posts after the snapshot are excluded, including posts made by predicate.
@@ -59,7 +58,14 @@ func (b *Blackboard) Query[T any](predicate func(T) bool) []T {
 	}
 	h := b.history[T]()
 	h.mu.Lock()
-	candidates := slices.Clone(h.entries)
+	size := 0
+	for _, segment := range h.segments {
+		size += len(segment)
+	}
+	candidates := make([]T, 0, size)
+	for _, segment := range h.segments {
+		candidates = append(candidates, segment...)
+	}
 	h.mu.Unlock()
 
 	matches := candidates[:0]
@@ -70,24 +76,6 @@ func (b *Blackboard) Query[T any](predicate func(T) bool) []T {
 	}
 	clear(candidates[len(matches):])
 	return matches
-}
-
-// Complete permanently seals the exact type argument T on this board.
-// It preserves retained history, including for late subscribers, and seals types
-// with no entries. Repeated calls have no effect. Other types remain open.
-// Subscriptions drain retained entries, then finish independently.
-// Complete is safe for concurrent use and does not wait for subscription work.
-func (b *Blackboard) Complete[T any]() {
-	h := b.history[T]()
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if h.complete {
-		return
-	}
-	h.complete = true
-	for sub := range h.subscriptions {
-		sub.signal()
-	}
 }
 
 func (b *Blackboard) history[T any]() *history[T] {
@@ -103,14 +91,32 @@ func (b *Blackboard) history[T any]() *history[T] {
 	if existing, ok := b.histories[key]; ok {
 		return existing.(*history[T])
 	}
-	h := &history[T]{subscriptions: make(map[*subscriptionState[T]]struct{})}
+	h := &history[T]{
+		segments:      []segment[T]{nil},
+		subscriptions: make(map[*subscriptionState[T]]struct{}),
+	}
 	b.histories[key] = h
 	return h
 }
 
+type segment[T any] []T
+
 type history[T any] struct {
 	mu            sync.Mutex
-	entries       []T
-	complete      bool
+	segments      []segment[T]
+	openSources   int
 	subscriptions map[*subscriptionState[T]]struct{}
+}
+
+// append and signal require the history mutex.
+func (h *history[T]) append(message T) {
+	tail := len(h.segments) - 1
+	h.segments[tail] = append(h.segments[tail], message)
+	h.signal()
+}
+
+func (h *history[T]) signal() {
+	for sub := range h.subscriptions {
+		sub.signal()
+	}
 }

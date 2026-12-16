@@ -124,10 +124,10 @@ func TestWhenCompleteLastOptionWins(t *testing.T) {
 			WhenComplete(func() { first++ }),
 			WhenComplete(func() { last++ }))
 		defer sub.Cancel()
-		b.Complete[int]()
-		b.Complete[int]()
+		b.Open[int]().Close()
+		b.Open[int]().Close()
 		synctest.Wait()
 		g.Expect(first).To(BeZero())
-		g.Expect(last).To(Equal(1))
+		g.Expect(last).To(Equal(2))
 	})
 }

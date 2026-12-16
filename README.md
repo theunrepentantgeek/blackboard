@@ -18,8 +18,8 @@ Requires Go 1.27 or later.
 go get github.com/theunrepentantgeek/blackboard
 ```
 
-Post a clue, subscribe to replay it, then complete that type and wait for the
-participant to finish:
+Open a source, post a clue, then close the source and wait for the participant
+to reach that completion boundary:
 
 ```go
 package main
@@ -35,30 +35,37 @@ func main() {
 	type Clue struct{ Description string }
 
 	board := blackboard.NewBlackBoard()
-	if err := board.Post(Clue{Description: "A fingerprint was found"}); err != nil {
+	source := board.Open[Clue]()
+	defer source.Close()
+	if err := source.Post(Clue{Description: "A fingerprint was found"}); err != nil {
 		log.Fatal(err)
 	}
 
-	done := make(chan struct{})
+	done := make(chan struct{}, 1)
 	participant := board.Subscribe(func(clue Clue) error {
 		fmt.Println(clue.Description)
 		return nil
 	}, blackboard.WhenComplete(func() {
-		close(done)
+		done <- struct{}{}
 	}))
 	defer participant.Cancel()
 
-	board.Complete[Clue]()
+	source.Close()
 	<-done
 }
 ```
 
-Subscriptions run asynchronously. Completing a type seals it against further
-posts; each participant drains its history before receiving completion.
+Subscriptions run asynchronously. Closing the last source records a boundary;
+each participant processes earlier facts before receiving that notification.
+Subscriptions stay active across boundaries until explicitly canceled.
+
+**Breaking change:** `board.Complete[T]()` and `ErrTypeComplete` have been removed.
+`WhenComplete` now notifies at every retained boundary rather than ending a
+subscription.
 
 ## Features
 
-- **Typed knowledge:** each exact Go type has its own history and completion state.
+- **Typed knowledge:** each exact Go type has its own history and source accounting.
 - **Synchronous queries:** `Query` filters a snapshot of retained entries without
   creating a subscription or tracking a cursor.
 - **Late participation:** subscribers replay retained entries before following new ones.
@@ -66,8 +73,9 @@ posts; each participant drains its history before receiving completion.
   a slow participant does not block posting or other participants.
 - **Filtering:** `WithFilter` selects entries for one participant without changing
   retained history.
-- **Explicit completion:** `WhenComplete` finalizes a participant after its type is
-  sealed and its history drained, including when that history is empty.
+- **Source-owned completion:** closing the last source records a boundary,
+  including for empty lifetimes. `WhenComplete` observes each boundary without
+  terminating the subscription.
 - **Error isolation:** callback errors pause only the affected subscription.
 
 ## Reference
@@ -75,21 +83,38 @@ posts; each participant drains its history before receiving completion.
 | API | Purpose |
 | --- | --- |
 | `blackboard.NewBlackBoard()` | Create an independent board. The zero value is invalid; do not copy a board. |
-| `board.Post(message)` | Append under the inferred exact type, or supply an explicit type argument with `board.Post[T](message)`. |
+| `board.Post(message)` | Append when no sources for the exact type are open, without creating a boundary. An explicit type argument is supported. |
+| `board.Open[T]()` | Register an independent typed source. Opening adds no history; fresh sources can open after earlier ones close. |
+| `source.Post(message)` | Append through this source while it is open. |
+| `source.Close()` | Close this source idempotently; the last source's closure records a completion boundary. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's message type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
-| `board.Complete[T]()` | Permanently seal type `T`. Idempotent; does not wait for participants or seal other types. |
-| `blackboard.WhenComplete(callback)` | Run once after a sealed type's history is consumed and callback errors are cleared. |
+| `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors cleared; keep following history. |
 | `participant.Error()` | Inspect the subscription's uncleared callback error. |
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
 | `participant.Cancel()` | Permanently stop the subscription without waiting for an already admitted callback. |
 
-Posting to a sealed type returns an error matching `blackboard.ErrTypeComplete`
-through `errors.Is`. Entries are delivered in append order within each type;
-different types have no shared delivery order.
+Direct posting while any source for the exact type is open returns an error
+matching `blackboard.ErrSourcesOpen` through `errors.Is`. Posting through a closed
+source returns `blackboard.ErrSourceClosed`, even after a fresh source opens.
+Rejected posts append nothing. With no open sources, direct posting is legal
+before the first lifetime or after any boundary, but never creates a boundary.
 
-Queries work on open and completed types. Candidates are copied under the type's
+Source handles can be copied, but copies share one lifetime: closing any copy
+closes that source exactly once. Owners should `defer source.Close()`; a leaked
+source prevents the next completion boundary. The zero-value source is invalid.
+Register producers intended to share a boundary before starting their work so
+their lifetimes overlap. A gap between registrations records an earlier boundary.
+Opening and closing sources do not execute or wait for participant work.
+
+Facts and boundaries share one append order within each exact type and board.
+Late subscribers replay **every** historical boundary, not just the most recent
+one, even if new sources have already opened. Empty lifetimes each record a
+boundary; merely catching up, having no open sources initially, and direct posts
+do not. Different types have no shared delivery order.
+
+Queries return only facts across all lifetimes, never boundaries. Candidates are copied under the type's
 history lock, then the predicate runs once per candidate on the calling goroutine,
 outside library locks. Posts after the snapshot, including posts made by the
 predicate, are excluded. Queries do not consume history or affect subscriptions.
@@ -107,7 +132,11 @@ subscription handle, synchronize access as shown in [the examples](example_test.
 Posted values use ordinary Go assignment, not deep copies; synchronize mutation
 of shared referenced data.
 
-Cancel participants that stop early. Cancellation suppresses completion unless
+Always explicitly cancel subscriptions when their owners are finished, including
+after a completion callback. `WhenComplete` does not guarantee no later delivery:
+do not permanently close a reused output channel from it. Use repeat-safe
+notifications, as in [the source example](example_test.go).
+Cancellation suppresses completion unless
 its callback was already admitted, so callers own any alternative cleanup.
 Admitted callbacks can finish after cancellation; user callbacks must return for
 their workers to exit. Release board and handle references when finished so
