@@ -1,6 +1,9 @@
 package blackboard
 
-import "reflect"
+import (
+	"fmt"
+	"reflect"
+)
 
 // Subscription is a handle to an independently progressing participant.
 // Copies share the same cursor and control state. Its zero value is invalid.
@@ -19,6 +22,7 @@ type subscriptionState[T any] struct {
 	callback     func(T) error
 	filter       func(T) bool
 	whenComplete func()
+	onError      func(error) ErrorResult
 	wake         chan struct{}
 	segmentIndex int
 	factIndex    int
@@ -32,9 +36,10 @@ type subscriptionState[T any] struct {
 // Each retained completion boundary invokes the optional completion callback
 // after earlier facts and errors are processed. Boundaries do not terminate the
 // subscription; its owner must call Cancel, including after completion callbacks.
-// Options configure filtering and completion; with no options every entry is
-// delivered. A nil callback, nil option, mismatched filter type, or invalid board
-// panics synchronously without starting a worker.
+// Options configure filtering, completion, and error handling. By default every
+// entry is eligible for delivery and callback errors pause processing.
+// A nil callback, nil option, mismatched filter type, or invalid board panics
+// synchronously without starting a worker.
 func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription {
 	if callback == nil {
 		panic("blackboard: nil subscription callback")
@@ -63,6 +68,7 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 		callback:     callback,
 		filter:       filter,
 		whenComplete: cfg.whenComplete,
+		onError:      cfg.onError,
 		wake:         make(chan struct{}, 1),
 	}
 	h.mu.Lock()
@@ -77,16 +83,18 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 // Cancel permanently stops the subscription without waiting for user code.
 // A message or completion callback admitted before cancellation can finish.
 // Admission is its logical start, even if scheduling delays entry into user code.
-// No later callback is admitted; cancellation does not notify completion.
-// Cancel is idempotent and safe to call from the callback itself.
+// An admitted message callback still invokes its error handler if it fails.
+// No later message or completion callback is admitted. Cancel is idempotent
+// and safe to call from a callback or error handler.
 func (s Subscription) Cancel() {
 	s.validControl().cancel()
 }
 
-// Error returns the most recent uncleared callback error, or nil.
-// A callback error pauses processing of later entries on this subscription.
-// Cancellation preserves stored errors, and an already admitted callback can
-// still report its error after cancellation.
+// Error returns the stored, uncleared message callback error, or nil.
+// A failure is not stored while its error handler is running or after the
+// handler returns ContinueSubscription. Without a handler or with a
+// PauseSubscription result, the stored error pauses further processing.
+// Cancellation preserves stored errors, including errors stored after cancellation.
 func (s Subscription) Error() error {
 	return s.validControl().err()
 }
@@ -94,6 +102,7 @@ func (s Subscription) Error() error {
 // ClearError clears a stored error and resumes after the failed entry.
 // The failed entry is not replayed, and no new post is needed to resume.
 // It has no effect when no error is stored or the subscription is canceled.
+// It cannot clear a failure whose error handler has not returned yet.
 func (s Subscription) ClearError() {
 	s.validControl().clearError()
 }
@@ -146,6 +155,7 @@ func (s *subscriptionState[T]) run() {
 		s.callback = nil
 		s.filter = nil
 		s.whenComplete = nil
+		s.onError = nil
 	}()
 	h := s.history
 	for {
@@ -190,6 +200,15 @@ func (s *subscriptionState[T]) run() {
 		}
 
 		if err := s.callback(message); err != nil {
+			if s.onError != nil {
+				switch result := s.onError(err); result {
+				case ContinueSubscription:
+					continue
+				case PauseSubscription:
+				default:
+					panic(fmt.Sprintf("blackboard: invalid subscription error handler result %q", result))
+				}
+			}
 			h.mu.Lock()
 			s.failure = err
 			h.mu.Unlock()

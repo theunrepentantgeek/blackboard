@@ -246,6 +246,46 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 	}
 }
 
+func TestRetainedBoundariesFollowErrorHandlerDecisions(t *testing.T) {
+	for _, decision := range []ErrorResult{PauseSubscription, ContinueSubscription} {
+		t.Run(string(decision), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
+				b := NewBlackBoard()
+				for _, value := range []string{"first", "second"} {
+					source := b.Open[string]()
+					g.Expect(source.Post(value)).To(Succeed())
+					source.Close()
+				}
+				var events []string
+				sub := b.Subscribe(func(value string) error {
+					events = append(events, value)
+					return errors.New(value)
+				}, OnError(func(err error) ErrorResult {
+					events = append(events, "handle "+err.Error())
+					return decision
+				}), WhenComplete(func() {
+					events = append(events, "complete")
+				}))
+				defer sub.Cancel()
+				synctest.Wait()
+				if decision == PauseSubscription {
+					g.Expect(events).To(Equal([]string{"first", "handle first"}))
+					g.Expect(sub.Error()).To(MatchError("first"))
+					sub.ClearError()
+					synctest.Wait()
+					g.Expect(events).To(Equal([]string{"first", "handle first", "complete", "second", "handle second"}))
+					g.Expect(sub.Error()).To(MatchError("second"))
+					sub.ClearError()
+					synctest.Wait()
+				}
+				g.Expect(events).To(Equal([]string{"first", "handle first", "complete", "second", "handle second", "complete"}))
+				g.Expect(sub.Error()).To(Succeed())
+			})
+		})
+	}
+}
+
 func TestCompletionDoesNotBlockPeer(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)

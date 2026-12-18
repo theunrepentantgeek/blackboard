@@ -118,6 +118,41 @@ func ExampleSubscription_ClearError() {
 	// processed 2
 }
 
+func ExampleOnError() {
+	run := func() error {
+		board := blackboard.NewBlackBoard()
+		source := board.Open[int]()
+		defer source.Close()
+		for _, value := range []int{1, 2} {
+			if err := source.Post(value); err != nil {
+				return err
+			}
+		}
+		done := make(chan struct{})
+		participant := board.Subscribe(func(value int) error {
+			if value == 1 {
+				return errors.New("cannot process 1")
+			}
+			fmt.Println("processed", value)
+			return nil
+		}, blackboard.OnError(func(err error) blackboard.ErrorResult {
+			fmt.Println("skipped:", err)
+			return blackboard.ContinueSubscription
+		}), blackboard.WhenComplete(func() { done <- struct{}{} }))
+		defer participant.Cancel()
+		source.Close()
+		<-done
+		return nil
+	}
+	if err := run(); err != nil {
+		fmt.Println(err)
+	}
+
+	// Output:
+	// skipped: cannot process 1
+	// processed 2
+}
+
 func ExampleBlackboard_Open() {
 	run := func() error {
 		investigation := blackboard.NewBlackBoard()

@@ -115,6 +115,27 @@ func TestOptionsUseIndependentConfigs(t *testing.T) {
 	})
 }
 
+func TestOnErrorRejectsNilSynchronously(t *testing.T) {
+	g := NewWithT(t)
+	g.Expect(func() { OnError(nil) }).To(Panic())
+}
+
+func TestOnErrorOptionsReplaceAndCanBeReused(t *testing.T) {
+	g := NewWithT(t)
+	pause := OnError(func(error) ErrorResult { return PauseSubscription })
+	resume := OnError(func(error) ErrorResult { return ContinueSubscription })
+
+	var first, overridden, last config
+	pause(&first)
+	pause(&overridden)
+	resume(&overridden)
+	pause(&last)
+
+	g.Expect(string(first.onError(nil))).To(Equal("Pause"))
+	g.Expect(string(overridden.onError(nil))).To(Equal("Continue"))
+	g.Expect(string(last.onError(nil))).To(Equal("Pause"))
+}
+
 func TestWhenCompleteLastOptionWins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)

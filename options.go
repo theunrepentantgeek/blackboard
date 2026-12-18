@@ -11,7 +11,20 @@ type config struct {
 	messageType  reflect.Type
 	filter       any
 	whenComplete func()
+	onError      func(error) ErrorResult
 }
+
+// ErrorResult determines what a subscription does after a message callback fails.
+type ErrorResult string
+
+const (
+	// PauseSubscription stores the error and pauses processing until it is cleared
+	// or the subscription is canceled. Cancellation preserves the stored error.
+	PauseSubscription ErrorResult = "Pause"
+	// ContinueSubscription handles the error without storing it. Processing
+	// continues unless the subscription is canceled.
+	ContinueSubscription ErrorResult = "Continue"
+)
 
 // WithFilter processes an entry only when predicate accepts it.
 // The predicate runs once per entry, before its callback, on the same worker.
@@ -35,7 +48,7 @@ func WithFilter[T any](predicate func(T) bool) SubscriptionOption {
 // WhenComplete configures a callback for every retained last-source closure
 // boundary, including historical replay, empty lifetimes, and filtered-out facts.
 // It runs serially on the subscription's worker outside library locks, after
-// earlier message callbacks return and their errors are cleared.
+// earlier message callbacks return and their errors are handled or cleared.
 // The subscription continues afterward until explicitly canceled: a boundary
 // does not permit permanent output closure. Cancellation suppresses notifications
 // unless already admitted.
@@ -46,5 +59,22 @@ func WhenComplete(callback func()) SubscriptionOption {
 	}
 	return func(c *config) {
 		c.whenComplete = callback
+	}
+}
+
+// OnError configures a handler that runs once per non-nil message callback error
+// on the subscription's worker, outside library locks, even after cancellation.
+// Later processing waits for the handler to return. Only PauseSubscription
+// stores the error; ContinueSubscription handles it without storing it.
+// Neither result retries the failed message or restarts a canceled subscription.
+// Without a handler, errors pause the subscription.
+// A nil handler panics synchronously. An unrecognized result panics on the
+// worker, and panics from the handler are not recovered.
+func OnError(handler func(error) ErrorResult) SubscriptionOption {
+	if handler == nil {
+		panic("blackboard: nil subscription error handler")
+	}
+	return func(c *config) {
+		c.onError = handler
 	}
 }
