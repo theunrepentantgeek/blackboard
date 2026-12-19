@@ -6,7 +6,7 @@ Consumers joining retained facts by identity currently repeat whole-history quer
 
 ## What Changes
 
-- Add a typed, handle-owned index created by `board.CreateIndex[T, K](key)`, with comparable keys that remain stable for each posted fact.
+- Add a typed, pointer-owned index created by `board.CreateIndex[T, K](keyFn)`, with comparable keys that remain stable for each posted fact.
 - Provide `Lookup` for all matching facts and `GetByKey` for exactly one match, preserving retained duplicates and ordering.
 - Catch up incrementally when an index is queried, without a background subscription or changes to posting and source lifecycles.
 - Define snapshot, concurrency, memory, and shallow-copy behavior, and document the distinction between an index miss and producer completion.

@@ -2,9 +2,9 @@
 
 ## 1. Index API and keyed results
 
-- [ ] 1.1 Add `CreateIndex`, `Index`, `Lookup`, and `GetByKey` with comparable keys and handle-owned shared state; test invalid inputs, handle copies, independent indexes, exact types, and board isolation.
+- [ ] 1.1 Add `CreateIndex`, `Index`, `Lookup`, and `GetByKey` with comparable keys and pointer-owned state; test invalid inputs, pointer sharing, independent indexes, exact types, and board isolation.
 - [ ] 1.2 Implement ordered, duplicate-preserving keyed results and zero/one/many `GetByKey` behavior; test nil and zero facts, empty matches, independent result slices, and shallow references.
-- [ ] 1.3 Document the API, key stability, Go map key semantics, handle ownership, and shared reference synchronization in Go documentation and the README; verify examples use the public API.
+- [ ] 1.3 Document the API, key stability, Go map key semantics, pointer ownership, the no-copy rule, the single-use index antipattern, and shared reference synchronization in Go documentation and the README; verify examples use the public API.
 
 ## 2. Incremental snapshots and lifecycle
 

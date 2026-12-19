@@ -16,9 +16,9 @@ See the proposal for motivation and the index spec for the behavioral contract. 
 
 ## Decisions
 
-### A board method creates an independently owned handle
+### A board method creates an independently owned index
 
-`board.CreateIndex[T, K](key)` returns `Index[T, K]`, backed by shared state so handle copies refer to the same index. Each invocation creates a distinct state containing a history reference, key function, cursor, and `map[K][]T`. The board does not reference the index, run a worker, or require cancellation. Releasing all handles allows the derived state to be reclaimed; retaining a handle retains the associated history.
+`board.CreateIndex[T, K](keyFn)` returns `*Index[T, K]`. Each invocation creates a distinct index containing its synchronization, history reference, key function, cursor, and `map[K][]T`. Copies of the pointer refer to the same index; the index value itself must not be copied. The board does not reference the index, run a worker, or require cancellation. Releasing all pointers allows the index to be reclaimed; retaining a pointer retains the associated history.
 
 This avoids subscription catch-up and shutdown protocols. A board registry could share indexes by name, but adds lifecycle and identity policy that consumers do not currently need.
 
@@ -39,6 +39,7 @@ Key functions must produce stable keys for a fact and must not recursively query
 ## Risks / Trade-offs
 
 - [Additional memory and first-lookup latency] -> Keep the index optional, allocate on demand, and document that each independently created index retains its own view.
+- [A throwaway index provides no opportunity to amortize its construction] -> Document a single lookup or get followed by discarding the index as an antipattern; prefer `Query` for one-off selection.
 - [Slow key function delays other lookups on that handle] -> Serialize only per index, never hold the history lock while calling user code, and document the reentrancy restriction.
 - [Changed keys yield stale results] -> Require key stability and caller synchronization of shared referenced data.
 - [An empty result is mistaken for final absence] -> Document snapshot semantics and the separate need for producer or stage completion.
@@ -46,4 +47,4 @@ Key functions must produce stable keys for a fact and must not recursively query
 
 ## Migration Plan
 
-This is an additive API. Existing consumers can continue using `Query`; consumers choosing an index retain and share the handle as needed. Removing an unused index requires only dropping its handles.
+This is an additive API. Existing consumers can continue using `Query`; consumers choosing an index retain and share its pointer as needed. Removing an unused index requires only dropping its pointers.

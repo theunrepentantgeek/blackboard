@@ -8,7 +8,7 @@ Provide optional keyed views of retained facts for efficient repeated lookups wi
 
 ### Requirement: Typed index creation
 
-The board SHALL expose `CreateIndex[T any, K comparable](key func(T) K) Index[T, K]`. An index SHALL refer to the exact type `T` on that board. Creation SHALL NOT run the key function or start a subscription worker.
+The board SHALL expose `CreateIndex[T any, K comparable](keyFn func(T) K) *Index[T, K]`. An index SHALL refer to the exact type `T` on that board. Creation SHALL NOT run the key function or start a subscription worker.
 
 #### Scenario: An index is created after posts
 - **WHEN** an index is created for a type with retained facts
@@ -21,7 +21,7 @@ The board SHALL expose `CreateIndex[T any, K comparable](key func(T) K) Index[T,
 
 ### Requirement: Invalid index use fails synchronously
 
-A nil key function or invalid board SHALL cause index creation to panic synchronously. Operations on a zero-value index SHALL panic synchronously.
+A nil key function or invalid board SHALL cause index creation to panic synchronously. Operations on a nil or zero-value index SHALL panic synchronously.
 
 #### Scenario: A nil key function is supplied
 - **WHEN** a caller creates an index with a nil key function
@@ -29,6 +29,10 @@ A nil key function or invalid board SHALL cause index creation to panic synchron
 
 #### Scenario: A zero-value index is queried
 - **WHEN** a caller invokes either lookup method on a zero-value index
+- **THEN** the call panics synchronously
+
+#### Scenario: A nil index is queried
+- **WHEN** a caller invokes either lookup method on a nil index pointer
 - **THEN** the call panics synchronously
 
 ### Requirement: Keyed lookup preserves retained facts
@@ -79,13 +83,13 @@ An index SHALL catch up to its lookup snapshot on demand, reusing its previously
 - **THEN** the later lookup includes matching new facts
 - **AND** the key function is invoked for new facts but not for previously indexed facts
 
-### Requirement: Index handles own independent derived views
+### Requirement: Index pointers own independent derived views
 
-Each `CreateIndex` call SHALL create an independent derived view. Copies of an index handle SHALL share its view. The board SHALL NOT retain index handles or require cancellation; releasing all handles SHALL permit the derived view to be reclaimed.
+Each `CreateIndex` call SHALL create an independent derived view. Copies of an index pointer SHALL share its view; the index value MUST NOT be copied. The board SHALL NOT retain index pointers or require cancellation; releasing all pointers SHALL permit the derived view to be reclaimed.
 
-#### Scenario: Copies share catch-up
-- **WHEN** one index handle is copied and a lookup through one copy indexes facts
-- **THEN** a lookup through the other copy reuses that indexed history
+#### Scenario: Pointer copies share catch-up
+- **WHEN** one index pointer is copied and a lookup through one pointer indexes facts
+- **THEN** a lookup through the other pointer reuses that indexed history
 
 #### Scenario: Two indexes use different keys
 - **WHEN** two indexes are created for the same fact type with different key functions
