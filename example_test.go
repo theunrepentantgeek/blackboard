@@ -22,6 +22,36 @@ func ExampleBlackboard_Query() {
 	// Output: [3 3]
 }
 
+func ExampleBlackboard_CreateIndex() {
+	type Clue struct {
+		ID          string
+		Description string
+	}
+
+	board := blackboard.NewBlackBoard()
+	for _, clue := range []Clue{
+		{ID: "fingerprint", Description: "A fingerprint was found"},
+		{ID: "footprint", Description: "A muddy footprint"},
+		{ID: "footprint", Description: "Another muddy footprint"},
+	} {
+		if err := board.Post(clue); err != nil {
+			fmt.Println(err)
+			return
+		}
+	}
+
+	byID := board.CreateIndex(func(clue Clue) string { return clue.ID })
+	if clue, ok := byID.GetByKey("fingerprint"); ok {
+		fmt.Println(clue.Description)
+	}
+	_, ok := byID.GetByKey("footprint")
+	fmt.Println(ok, len(byID.Lookup("footprint")))
+
+	// Output:
+	// A fingerprint was found
+	// false 2
+}
+
 func ExampleBlackboard_Subscribe() {
 	run := func() error {
 		type Clue struct{ Description string }

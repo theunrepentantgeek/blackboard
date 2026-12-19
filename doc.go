@@ -17,6 +17,32 @@
 // of that data and any predicate state shared between concurrent queries.
 // A nil predicate or invalid board panics synchronously; predicate panics propagate.
 //
+// CreateIndex[T, K] returns an optional *Index[T, K]: a keyed view of the
+// retained facts of exact type T, for repeated lookups by identity. Lookup
+// returns every fact with a key, in append order with duplicates preserved;
+// GetByKey returns a fact only when exactly one matches. Each CreateIndex call
+// builds an independent view, so create an index once and share its pointer;
+// pointer copies share catch-up, but the Index value must not be copied. Use
+// Query for a one-off selection rather than a throwaway index. The board keeps
+// no reference to indexes and nothing needs cancelling, but every index retains
+// its own map of facts in addition to the board's history.
+//
+// Indexes catch up on demand. Each lookup copies the unindexed suffix of history
+// under the history lock, then runs the key function on the caller's goroutine
+// outside library locks, once per newly indexed fact. Lookups through one index
+// are serialized; the key function must not use the same index. A lookup sees
+// every fact accepted before it began and excludes later posts, including posts
+// made by the key function. An empty result only describes that snapshot: it is
+// not producer completion, and a later lookup can find a newly posted fact.
+// Key function panics propagate; facts indexed before the panic remain indexed
+// and a later lookup retries the failed fact.
+//
+// Keys use Go map equality: interface keys need comparable dynamic values and
+// non-reflexive keys such as NaN never match. Callers must keep each fact's key
+// stable and synchronize mutation of referenced data. Lookup results have
+// independent slice storage but share referenced data with posted values.
+// A nil key function, invalid board, or nil or zero-value index panics synchronously.
+//
 // Open[T] registers an independently owned Source[T] for that exact type on the
 // board. Source.Post returns nil when a fact is accepted. Source.Close closes
 // that source idempotently, recording one ordered completion boundary only when
