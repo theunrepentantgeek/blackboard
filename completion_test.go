@@ -247,8 +247,10 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 }
 
 func TestRetainedBoundariesFollowErrorHandlerDecisions(t *testing.T) {
+	t.Parallel()
 	for _, decision := range []ErrorResult{PauseSubscription, ContinueSubscription} {
 		t.Run(string(decision), func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
@@ -258,15 +260,22 @@ func TestRetainedBoundariesFollowErrorHandlerDecisions(t *testing.T) {
 					source.Close()
 				}
 				var events []string
-				sub := b.Subscribe(func(value string) error {
+				handleSubscription := func(value string) error {
 					events = append(events, value)
 					return errors.New(value)
-				}, OnError(func(err error) ErrorResult {
+				}
+				handleError := func(err error) ErrorResult {
 					events = append(events, "handle "+err.Error())
 					return decision
-				}), WhenComplete(func() {
+				}
+				handleComplete := func() {
 					events = append(events, "complete")
-				}))
+				}
+				sub := b.Subscribe(
+					handleSubscription,
+					OnError(handleError),
+					WhenComplete(handleComplete),
+				)
 				defer sub.Cancel()
 				synctest.Wait()
 				if decision == PauseSubscription {

@@ -12,22 +12,25 @@ import (
 )
 
 func TestOnErrorCanContinueAfterRepeatedFailures(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		failures := []error{errors.New("first"), errors.New("second")}
 		var got []int
 		var handled []error
-		sub := b.Subscribe(func(value int) error {
+		handleSubscription := func(value int) error {
 			got = append(got, value)
 			if value < len(failures) {
 				return failures[value]
 			}
 			return nil
-		}, OnError(func(err error) ErrorResult {
+		}
+		handleError := func(err error) ErrorResult {
 			handled = append(handled, err)
 			return ContinueSubscription
-		}))
+		}
+		sub := b.Subscribe(handleSubscription, OnError(handleError))
 		defer sub.Cancel()
 		for value := range 3 {
 			g.Expect(b.Post(value)).To(Succeed())
@@ -40,6 +43,7 @@ func TestOnErrorCanContinueAfterRepeatedFailures(t *testing.T) {
 }
 
 func TestOnErrorCanPauseProcessing(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -71,6 +75,7 @@ func TestOnErrorCanPauseProcessing(t *testing.T) {
 }
 
 func TestOnErrorWorkerPanics(t *testing.T) {
+	t.Parallel()
 	const childCase = "BLACKBOARD_TEST_ERROR_HANDLER_PANIC"
 	tests := map[string]struct {
 		handler func(error) ErrorResult
@@ -87,6 +92,7 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 	}
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			g := NewWithT(t)
 			if os.Getenv(childCase) == name {
 				synctest.Test(t, func(t *testing.T) {
@@ -99,7 +105,12 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 				})
 				return
 			}
-			cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestOnErrorWorkerPanics$/^"+name+"$", "-test.timeout=5s")
+			cmd := exec.CommandContext(
+				t.Context(),
+				os.Args[0],
+				"-test.run=^TestOnErrorWorkerPanics$/^"+name+"$",
+				"-test.timeout=5s",
+			)
 			cmd.Env = append(os.Environ(), childCase+"="+name)
 			output, err := cmd.CombinedOutput()
 			var exit *exec.ExitError
@@ -111,6 +122,7 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 }
 
 func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -170,9 +182,12 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 }
 
 func TestCancellationStillLetsErrorHandlerDecide(t *testing.T) {
-	for _, phase := range []string{"before_handler", "from_callback", "during_handler", "from_handler"} {
+	t.Parallel()
+	phases := []string{"before_handler", "from_callback", "during_handler", "from_handler"}
+	for _, phase := range phases {
 		for _, decision := range []ErrorResult{PauseSubscription, ContinueSubscription} {
 			t.Run(phase+"/"+string(decision), func(t *testing.T) {
+				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
 					g := NewWithT(t)
 					b := NewBlackBoard()

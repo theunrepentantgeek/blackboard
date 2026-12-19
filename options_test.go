@@ -116,11 +116,13 @@ func TestOptionsUseIndependentConfigs(t *testing.T) {
 }
 
 func TestOnErrorRejectsNilSynchronously(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	g.Expect(func() { OnError(nil) }).To(Panic())
 }
 
 func TestOnErrorOptionsReplaceAndCanBeReused(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	pause := OnError(func(error) ErrorResult { return PauseSubscription })
 	resume := OnError(func(error) ErrorResult { return ContinueSubscription })
