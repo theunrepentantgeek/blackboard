@@ -68,6 +68,8 @@ subscription.
 - **Typed knowledge:** each exact Go type has its own history and source accounting.
 - **Synchronous queries:** `Query` filters a snapshot of retained entries without
   creating a subscription or tracking a cursor.
+- **Indexed lookup:** `CreateIndex` builds an optional keyed view of retained
+  facts that catches up incrementally for repeated lookups by identity.
 - **Late participation:** subscribers replay retained entries before following new ones.
 - **Independent processing:** each subscription runs serially on its own goroutine;
   a slow participant does not block posting or other participants.
@@ -89,6 +91,9 @@ subscription.
 | `source.Post(message)` | Append through this source while it is open. |
 | `source.Close()` | Close this source idempotently; the last source's closure records a completion boundary. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
+| `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
+| `index.Lookup(key)` | Return all retained facts with that key, in append order with duplicates preserved. |
+| `index.GetByKey(key)` | Return the fact and `true` only when exactly one retained fact has that key. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's message type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
 | `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors handled or cleared; keep following history. |
@@ -125,6 +130,39 @@ The result has independent slice storage but shares referenced data with posted
 values. Synchronize mutations of that data and predicate state shared by concurrent
 queries; a snapshot fixes membership, not the contents of referenced objects.
 
+Indexes suit repeated lookups, such as joining facts by identity:
+
+```go
+byID := board.CreateIndex(func(clue Clue) string { return clue.ID })
+if clue, ok := byID.GetByKey("fingerprint"); ok {
+	fmt.Println(clue.Description)
+}
+```
+
+Each `CreateIndex` call builds its own view and retains its own map of facts, so
+create an index once and share the pointer; copies of the pointer share its
+progress, but never copy the `Index` value. Creating an index for a single lookup
+is an antipattern: use `Query` instead. The board does not track indexes; drop
+every pointer to release one. Creating an index does not call the key function.
+Instead, each `Lookup` or `GetByKey` catches up: it copies facts retained since
+the previous call under the history lock, then calls the key function once per
+new fact on the caller's goroutine, outside library locks. Posts, queries,
+sources, and subscriptions do not wait for key extraction, but calls through one
+index are serialized and the key function must not use the same index.
+
+Each lookup includes every fact accepted before it began and excludes later
+posts. An empty result or a `false` from `GetByKey` describes only that snapshot,
+not producer completion; use source boundaries to learn when producers finish.
+`GetByKey` also returns `false` for multiple matches, including identical
+duplicate posts; use `Lookup` to tell the cases apart.
+
+Keys follow Go map equality: interface keys must hold comparable dynamic values,
+and keys such as NaN never match. A key must stay stable for each fact, so
+synchronize mutation of referenced data it reads. `Lookup` results have
+independent slice storage but share referenced data with posted values.
+Key function panics propagate; already indexed facts stay indexed and the next
+lookup retries the failed fact.
+
 Options are applied in order; the last option of each kind wins. Nil callbacks,
 filters, completion functions, error handlers, or options panic synchronously,
 as does registering a filter for a different exact type. Panics in user code are
@@ -157,4 +195,4 @@ worker to exit. Release board and handle references when finished so retained
 knowledge can be reclaimed.
 
 See [package documentation](doc.go) for the full lifecycle and concurrency contract,
-and [examples](example_test.go) for queries, filtering, error recovery, and completion.
+and [examples](example_test.go) for queries, indexes, filtering, error recovery, and completion.
