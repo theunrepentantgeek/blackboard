@@ -76,7 +76,8 @@ subscription.
 - **Source-owned completion:** closing the last source records a boundary,
   including for empty lifetimes. `WhenComplete` observes each boundary without
   terminating the subscription.
-- **Error isolation:** callback errors pause only the affected subscription.
+- **Error isolation:** callback errors pause only the affected subscription by
+  default. `OnError` can handle them and continue.
 
 ## Reference
 
@@ -90,8 +91,9 @@ subscription.
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's message type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
-| `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors cleared; keep following history. |
-| `participant.Error()` | Inspect the subscription's uncleared callback error. |
+| `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors handled or cleared; keep following history. |
+| `blackboard.OnError(handler)` | Handle each message callback error with `PauseSubscription` or `ContinueSubscription`. |
+| `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
 | `participant.Cancel()` | Permanently stop the subscription without waiting for an already admitted callback. |
 
@@ -124,8 +126,17 @@ values. Synchronize mutations of that data and predicate state shared by concurr
 queries; a snapshot fixes membership, not the contents of referenced objects.
 
 Options are applied in order; the last option of each kind wins. Nil callbacks,
-filters, completion functions, or options panic synchronously, as does registering
-a filter for a different exact type. Panics in user code are not recovered.
+filters, completion functions, error handlers, or options panic synchronously,
+as does registering a filter for a different exact type. Panics in user code are
+not recovered, and an unrecognized error handler result panics on the worker.
+
+An `OnError` handler runs once per failed message callback, on the same worker
+outside library locks. A failure is not visible via `Error()` and cannot be
+cleared while the handler runs. `PauseSubscription` (`"Pause"`) stores the error
+and pauses dispatch, as without a handler. `ContinueSubscription` (`"Continue"`)
+does not store the error and lets the worker proceed through later facts and
+boundaries without clearance or another post. Neither result retries the failed
+fact.
 
 Callbacks can begin before `Subscribe` returns. If a callback needs its own
 subscription handle, synchronize access as shown in [the examples](example_test.go).
@@ -138,9 +149,12 @@ do not permanently close a reused output channel from it. Use repeat-safe
 notifications, as in [the source example](example_test.go).
 Cancellation suppresses completion unless
 its callback was already admitted, so callers own any alternative cleanup.
-Admitted callbacks can finish after cancellation; user callbacks must return for
-their workers to exit. Release board and handle references when finished so
-retained knowledge can be reclaimed.
+Admitted callbacks can finish after cancellation, and an admitted message
+callback's error handler still runs if it fails. `Cancel()` does not wait, and an
+unhandled error remains observable even if stored after cancellation.
+`ClearError()` does nothing after cancellation. User code must return for its
+worker to exit. Release board and handle references when finished so retained
+knowledge can be reclaimed.
 
 See [package documentation](doc.go) for the full lifecycle and concurrency contract,
 and [examples](example_test.go) for queries, filtering, error recovery, and completion.

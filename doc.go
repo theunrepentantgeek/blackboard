@@ -44,11 +44,12 @@
 // rejected entries only for that participant; retained knowledge is unchanged.
 //
 // Subscribe accepts zero or more functional options: WithFilter adds a typed
-// predicate and WhenComplete adds boundary notifications. Options are applied to a fresh
-// configuration before initializing the subscription. The last option of each
-// kind wins. Nil callbacks, filters, completion functions, or options panic
-// synchronously. A filter for the wrong exact type also panics synchronously
-// during registration, even when followed by a valid replacement.
+// predicate, WhenComplete adds boundary notifications, and OnError adds a
+// message callback error handler. Options are applied to a fresh configuration
+// before initializing the subscription. The last option of each kind wins.
+// Nil callbacks, filters, completion functions, error handlers, or options
+// panic synchronously. A filter for the wrong exact type also panics
+// synchronously during registration, even when followed by a valid replacement.
 //
 // At each retained boundary, a subscription invokes its optional WhenComplete
 // callback once and then continues processing. Late subscriptions replay every
@@ -62,9 +63,9 @@
 // independent subscriptions can progress.
 //
 // Historical processing and completion notification are asynchronous and can
-// begin before Subscribe returns. If either callback uses its own subscription
-// handle, publish that handle with a channel or other synchronization before
-// letting the callback access it.
+// begin before Subscribe returns. If user code on the worker uses its own
+// subscription handle, publish that handle with a channel or other
+// synchronization before letting it access the handle.
 //
 // Only Cancel terminates a subscription. Owners must cancel even after boundary
 // notifications, then release board and handle references. WhenComplete does not
@@ -72,21 +73,27 @@
 // channel from it. Use repeat-safe notifications instead.
 // Cancellation creates no boundary and suppresses a completion callback
 // that has not been admitted; the caller owns any alternative cleanup.
-// Cancel does not wait for an active message or completion callback. Callback
+// Cancel does not wait for an active callback or error handler. Callback
 // admission is synchronized with cancellation: an already admitted callback can
-// finish, even if scheduling delays entry into user code. No later callback is
-// admitted. User callbacks must return for their workers to exit.
+// finish, even if scheduling delays entry into user code. No later message or
+// completion callback is admitted. User code must return for its worker to exit.
 // Subscription control methods are safe concurrently and from callbacks.
 //
-// A message callback error pauses only its subscription, including later
-// predicates and completion notification. Inspect Error and call ClearError to
-// resume after the failed entry; the failed entry is consumed and never retried
-// automatically. An error on the final entry also delays completion until
-// cleared. New facts and boundaries can accumulate while a participant is paused.
-// ClearError resumes in order without replaying the failed fact or collapsing
-// pending boundaries. Cancellation preserves callback errors, including errors
-// returned by an already active callback, and makes ClearError a no-op.
-// Completion callbacks have no error result. Panics from message callbacks,
-// predicates, or completion callbacks are not recovered or converted into
-// subscription errors; normal Go panic behavior applies.
+// A message callback error pauses only its subscription by default. If configured,
+// OnError runs once per failure, outside library locks, even if cancellation has
+// already occurred. Later filters, messages, and completion notifications wait
+// for the handler to return. PauseSubscription stores the error and pauses
+// processing; ContinueSubscription handles it without storing it. Error cannot
+// see a pending failure while the handler runs, and ClearError cannot clear it.
+//
+// The failed fact is consumed without retry in either case. For a stored error,
+// call ClearError to resume in order without requiring another post or collapsing
+// pending boundaries. Cancellation preserves unhandled errors, including errors
+// stored after cancellation, and makes ClearError a no-op. Neither error result
+// can restart a canceled subscription.
+//
+// Completion callbacks have no error result. Invalid error handler results
+// panic on the worker. Panics from message callbacks, predicates, completion
+// callbacks, or error handlers are not recovered or converted into subscription
+// errors; normal Go panic behavior applies.
 package blackboard
