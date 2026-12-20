@@ -98,6 +98,7 @@ subscription.
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
 | `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors handled or cleared; keep following history. |
 | `blackboard.OnError(handler)` | Handle each message callback error with `PauseSubscription` or `ContinueSubscription`. |
+| `blackboard.AfterCancelation(callback)` | Run once after a canceled subscription finishes admitted work and any resulting error handling. |
 | `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
 | `participant.Cancel()` | Permanently stop the subscription without waiting for an already admitted callback. |
@@ -185,14 +186,19 @@ Always explicitly cancel subscriptions when their owners are finished, including
 after a completion callback. `WhenComplete` does not guarantee no later delivery:
 do not permanently close a reused output channel from it. Use repeat-safe
 notifications, as in [the source example](example_test.go).
-Cancellation suppresses completion unless
-its callback was already admitted, so callers own any alternative cleanup.
+Cancellation suppresses completion unless its callback was already admitted.
 Admitted callbacks can finish after cancellation, and an admitted message
 callback's error handler still runs if it fails. `Cancel()` does not wait, and an
 unhandled error remains observable even if stored after cancellation.
-`ClearError()` does nothing after cancellation. User code must return for its
-worker to exit. Release board and handle references when finished so retained
-knowledge can be reclaimed.
+`ClearError()` does nothing after cancellation.
+
+Use `AfterCancelation` to release resources used only by that subscription or
+signal that processing has stopped. It runs once on the worker, outside library
+locks, after admitted filters, callbacks, and resulting error handling finish.
+It can run before an external `Cancel()` returns. A subscription callback must
+not wait for its own shutdown notification, and the notification must return
+for the worker to exit. Release board and handle references when finished so
+retained knowledge can be reclaimed.
 
 See [package documentation](doc.go) for the full lifecycle and concurrency contract,
 and [examples](example_test.go) for queries, indexes, filtering, error recovery, and completion.

@@ -70,12 +70,13 @@
 // rejected entries only for that participant; retained knowledge is unchanged.
 //
 // Subscribe accepts zero or more functional options: WithFilter adds a typed
-// predicate, WhenComplete adds boundary notifications, and OnError adds a
-// message callback error handler. Options are applied to a fresh configuration
-// before initializing the subscription. The last option of each kind wins.
-// Nil callbacks, filters, completion functions, error handlers, or options
-// panic synchronously. A filter for the wrong exact type also panics
-// synchronously during registration, even when followed by a valid replacement.
+// predicate, WhenComplete adds boundary notifications, OnError adds a message
+// callback error handler, and AfterCancelation adds a shutdown notification.
+// Options are applied to a fresh configuration before initializing the
+// subscription. The last option of each kind wins. Nil callbacks, predicates,
+// handlers, and options panic synchronously. A filter for the wrong exact type
+// also panics synchronously during registration, even when followed by a valid
+// replacement.
 //
 // At each retained boundary, a subscription invokes its optional WhenComplete
 // callback once and then continues processing. Late subscriptions replay every
@@ -98,12 +99,19 @@
 // establish a no-more-messages guarantee: do not permanently close a reused output
 // channel from it. Use repeat-safe notifications instead.
 // Cancellation creates no boundary and suppresses a completion callback
-// that has not been admitted; the caller owns any alternative cleanup.
+// that has not been admitted.
 // Cancel does not wait for an active callback or error handler. Callback
 // admission is synchronized with cancellation: an already admitted callback can
 // finish, even if scheduling delays entry into user code. No later message or
 // completion callback is admitted. User code must return for its worker to exit.
 // Subscription control methods are safe concurrently and from callbacks.
+//
+// AfterCancelation runs once on normal cancellation shutdown after any
+// admitted filter, message callback, completion callback, and resulting error
+// handling have finished. It runs on the worker outside library locks and can
+// safely release resources used only by that subscription. Cancel does not
+// wait for the notification, which can run before an external Cancel returns.
+// A subscription callback must return rather than wait for its own notification.
 //
 // A message callback error pauses only its subscription by default. If configured,
 // OnError runs once per failure, outside library locks, even if cancellation has

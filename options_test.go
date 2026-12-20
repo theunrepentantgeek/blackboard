@@ -154,3 +154,26 @@ func TestWhenCompleteLastOptionWins(t *testing.T) {
 		g.Expect(last).To(Equal(2))
 	})
 }
+
+func TestAfterCancelationRejectsNilSynchronously(t *testing.T) {
+	NewWithT(t).Expect(func() { AfterCancelation(nil) }).To(Panic())
+}
+
+func TestAfterCancelationLastOptionWinsAndOnlyNotifiesOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		var events []string
+		sub := b.Subscribe(func(int) error { return nil },
+			WhenComplete(func() { events = append(events, "boundary") }),
+			AfterCancelation(func() { events = append(events, "replaced") }),
+			AfterCancelation(func() { events = append(events, "canceled") }))
+		defer sub.Cancel()
+		b.Open[int]().Close()
+		synctest.Wait()
+		g.Expect(events).To(Equal([]string{"boundary"}))
+		sub.Cancel()
+		synctest.Wait()
+		g.Expect(events).To(Equal([]string{"boundary", "canceled"}))
+	})
+}

@@ -18,16 +18,17 @@ type subscriptionControl interface {
 }
 
 type subscriptionState[T any] struct {
-	history      *history[T]
-	callback     func(T) error
-	filter       func(T) bool
-	whenComplete func()
-	onError      func(error) ErrorResult
-	wake         chan struct{}
-	segmentIndex int
-	factIndex    int
-	canceled     bool
-	failure      error
+	history          *history[T]
+	callback         func(T) error
+	filter           func(T) bool
+	whenComplete     func()
+	onError          func(error) ErrorResult
+	afterCancelation func()
+	wake             chan struct{}
+	segmentIndex     int
+	factIndex        int
+	canceled         bool
+	failure          error
 }
 
 // Subscribe starts asynchronous, serial processing of all retained and future
@@ -36,8 +37,9 @@ type subscriptionState[T any] struct {
 // Each retained completion boundary invokes the optional completion callback
 // after earlier facts and errors are processed. Boundaries do not terminate the
 // subscription; its owner must call Cancel, including after completion callbacks.
-// Options configure filtering, completion, and error handling. By default every
-// entry is eligible for delivery and callback errors pause processing.
+// Options configure filtering, completion, error handling, and cancellation
+// notification. By default every entry is eligible for delivery and callback
+// errors pause processing.
 // A nil callback, nil option, mismatched filter type, or invalid board panics
 // synchronously without starting a worker.
 func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription {
@@ -64,12 +66,13 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 	}
 	h := b.history[T]()
 	state := &subscriptionState[T]{
-		history:      h,
-		callback:     callback,
-		filter:       filter,
-		whenComplete: cfg.whenComplete,
-		onError:      cfg.onError,
-		wake:         make(chan struct{}, 1),
+		history:          h,
+		callback:         callback,
+		filter:           filter,
+		whenComplete:     cfg.whenComplete,
+		onError:          cfg.onError,
+		afterCancelation: cfg.afterCancelation,
+		wake:             make(chan struct{}, 1),
 	}
 	h.mu.Lock()
 	h.subscriptions[state] = struct{}{}
@@ -85,7 +88,8 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 // Admission is its logical start, even if scheduling delays entry into user code.
 // An admitted message callback still invokes its error handler if it fails.
 // No later message or completion callback is admitted. Cancel is idempotent
-// and safe to call from a callback or error handler.
+// and safe to call from a callback or error handler. It does not wait for an
+// AfterCancelation callback.
 func (s Subscription) Cancel() {
 	s.validControl().cancel()
 }
@@ -156,13 +160,14 @@ func (s *subscriptionState[T]) run() {
 		s.filter = nil
 		s.whenComplete = nil
 		s.onError = nil
+		s.afterCancelation = nil
 	}()
 	h := s.history
 	for {
 		h.mu.Lock()
 		if s.canceled {
 			h.mu.Unlock()
-			return
+			break
 		}
 		if s.failure != nil {
 			h.mu.Unlock()
@@ -195,7 +200,7 @@ func (s *subscriptionState[T]) run() {
 			canceled := s.canceled
 			h.mu.Unlock()
 			if canceled {
-				return
+				break
 			}
 		}
 
@@ -213,5 +218,8 @@ func (s *subscriptionState[T]) run() {
 			s.failure = err
 			h.mu.Unlock()
 		}
+	}
+	if s.afterCancelation != nil {
+		s.afterCancelation()
 	}
 }
