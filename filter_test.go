@@ -108,6 +108,7 @@ func TestCancelWhileFilterIsActive(t *testing.T) {
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		var got []int
+		notifications := 0
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			return nil
@@ -115,12 +116,16 @@ func TestCancelWhileFilterIsActive(t *testing.T) {
 			close(entered)
 			<-release
 			return true
-		}))
+		}), AfterCancelation(func() { notifications++ }))
 		b.Post(1)
 		<-entered
 		sub.Cancel()
+		synctest.Wait()
+		beforeRelease := notifications
 		close(release)
 		synctest.Wait()
+		g.Expect(beforeRelease).To(BeZero())
+		g.Expect(notifications).To(Equal(1))
 		g.Expect(got).To(BeEmpty())
 	})
 }

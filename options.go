@@ -8,10 +8,11 @@ import "reflect"
 type SubscriptionOption func(*config)
 
 type config struct {
-	messageType  reflect.Type
-	filter       any
-	whenComplete func()
-	onError      func(error) ErrorResult
+	messageType      reflect.Type
+	filter           any
+	whenComplete     func()
+	onError          func(error) ErrorResult
+	afterCancelation func()
 }
 
 // ErrorResult determines what a subscription does after a message callback fails.
@@ -76,5 +77,21 @@ func OnError(handler func(error) ErrorResult) SubscriptionOption {
 	}
 	return func(c *config) {
 		c.onError = handler
+	}
+}
+
+// AfterCancelation configures a callback that runs once when a canceled
+// subscription finishes processing, including all admitted work and resulting
+// error handling. It runs on the subscription's worker outside library locks
+// and can begin before an external call to Cancel returns. It does not run at
+// source completion or on abnormal worker exit.
+// Callbacks must not wait for their own cancellation notification.
+// A nil callback panics synchronously.
+func AfterCancelation(callback func()) SubscriptionOption {
+	if callback == nil {
+		panic("blackboard: nil subscription cancellation callback")
+	}
+	return func(c *config) {
+		c.afterCancelation = callback
 	}
 }

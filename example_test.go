@@ -183,6 +183,29 @@ func ExampleOnError() {
 	// processed 2
 }
 
+func ExampleAfterCancelation() {
+	board := blackboard.NewBlackBoard()
+	if err := board.Post(21); err != nil {
+		fmt.Println(err)
+		return
+	}
+
+	results := make(chan int)
+	participant := board.Subscribe(func(value int) error {
+		results <- value * 2
+		return nil
+	}, blackboard.AfterCancelation(func() { close(results) }))
+
+	fmt.Println(<-results)
+	participant.Cancel()
+	_, open := <-results
+	fmt.Println("output closed:", !open)
+
+	// Output:
+	// 42
+	// output closed: true
+}
+
 func ExampleBlackboard_Open() {
 	run := func() error {
 		investigation := blackboard.NewBlackBoard()

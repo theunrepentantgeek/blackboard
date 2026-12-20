@@ -403,11 +403,12 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 		b := NewBlackBoard()
 		release := make(chan struct{})
 		started, finished := 0, 0
+		var shutdown []int
 		sub := b.Subscribe(func(int) error { return nil }, WhenComplete(func() {
 			started++
 			<-release
 			finished++
-		}))
+		}), AfterCancelation(func() { shutdown = append(shutdown, finished) }))
 		b.Open[int]().Close()
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
@@ -420,6 +421,8 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 		sub.ClearError()
 		g.Expect(sub.Error()).To(Succeed())
 		g.Expect(finished).To(BeZero())
+		synctest.Wait()
+		g.Expect(shutdown).To(BeEmpty())
 		close(release)
 		synctest.Wait()
 		sub.Cancel()
@@ -428,6 +431,7 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
 		g.Expect(finished).To(Equal(1))
+		g.Expect(shutdown).To(Equal([]int{1}))
 	})
 }
 

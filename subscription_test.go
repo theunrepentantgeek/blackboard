@@ -101,15 +101,33 @@ func TestCancelIdleSubscriptionAndCopiedHandle(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		sub, got := capture[int](b)
+		release := make(chan struct{})
+		finishNotification := sync.OnceFunc(func() { close(release) })
+		defer finishNotification()
+		var got []int
+		notifications := 0
+		sub := b.Subscribe(func(value int) error {
+			got = append(got, value)
+			return nil
+		}, AfterCancelation(func() {
+			notifications++
+			<-release
+		}))
+		defer sub.Cancel()
 		synctest.Wait()
-		copy := sub
-		copy.Cancel()
-		sub.Cancel()
-		b.Post(1)
+		var callers sync.WaitGroup
+		for range 3 {
+			handle := sub
+			callers.Go(handle.Cancel)
+		}
+		callers.Wait()
+		g.Expect(b.Post(1)).To(Succeed())
 		synctest.Wait()
-		g.Expect(*got).To(BeEmpty())
-		// The synctest bubble cannot finish until the canceled worker exits.
+		g.Expect(notifications).To(Equal(1))
+		g.Expect(got).To(BeEmpty())
+		finishNotification()
+		synctest.Wait()
+		g.Expect(notifications).To(Equal(1))
 	})
 }
 
@@ -117,24 +135,44 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
+		source := b.Open[int]()
 		entered, release := make(chan struct{}), make(chan struct{})
+		finishCallback := sync.OnceFunc(func() { close(release) })
+		defer finishCallback()
 		var got []int
-		sub := b.Subscribe(func(value int) error {
+		notifications, completions := 0, 0
+		var sub Subscription
+		sub = b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				close(entered)
 				<-release
 			}
 			return nil
-		})
-		b.Post(1)
+		}, WhenComplete(func() { completions++ }), AfterCancelation(func() {
+			sub.Cancel()
+			sub.ClearError()
+			_ = sub.Error()
+			notifications++
+		}))
+		defer sub.Cancel()
+		g.Expect(source.Post(1)).To(Succeed())
 		<-entered
-		b.Post(2)
-		sub.Cancel()
-		b.Post(3)
-		close(release)
+		g.Expect(source.Post(2)).To(Succeed())
+		source.Close()
+		canceled := make(chan struct{})
+		go func() {
+			sub.Cancel()
+			close(canceled)
+		}()
+		synctest.Wait()
+		g.Expect(canceled).To(BeClosed())
+		g.Expect(notifications).To(BeZero())
+		finishCallback()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))
+		g.Expect(notifications).To(Equal(1))
+		g.Expect(completions).To(BeZero())
 	})
 }
 
@@ -147,15 +185,19 @@ func TestCallbackCanCancelItsOwnSubscription(t *testing.T) {
 		ready := make(chan struct{})
 		var sub Subscription
 		var got []int
+		var events []string
 		sub = b.Subscribe(func(value int) error {
 			<-ready
 			got = append(got, value)
 			sub.Cancel()
+			events = append(events, "cancel returned")
 			return nil
-		})
+		}, AfterCancelation(func() { events = append(events, "notified") }))
+		defer sub.Cancel()
 		close(ready)
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))
+		g.Expect(events).To(Equal([]string{"cancel returned", "notified"}))
 	})
 }
 
