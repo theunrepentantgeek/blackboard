@@ -72,6 +72,27 @@ func TestCompletionDoesNotInferBoundaryFromIdleTail(t *testing.T) {
 	}
 }
 
+func TestCompletionPreservesNilFacts(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		source := b.Open[any]()
+		g.Expect(source.Post(nil)).To(Succeed())
+		source.Close()
+		b.Open[any]().Close()
+		g.Expect(b.Post[any](nil)).To(Succeed())
+		var events []string
+		sub := b.Subscribe(func(value any) error {
+			g.Expect(value).To(BeNil())
+			events = append(events, "fact")
+			return nil
+		}, WhenComplete(func() { events = append(events, "completion") }))
+		defer sub.Cancel()
+		synctest.Wait()
+		g.Expect(events).To(Equal([]string{"fact", "completion", "completion", "fact"}))
+	})
+}
+
 func TestCompletionDrainsBeforeNotification(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)

@@ -2,6 +2,7 @@ package blackboard
 
 import (
 	"errors"
+	"fmt"
 	"reflect"
 	"sync"
 )
@@ -37,7 +38,7 @@ func (b *Blackboard) Post[T any](message T) error {
 	if h.openSources != 0 {
 		return ErrSourcesOpen
 	}
-	h.append(message)
+	h.append(item[T]{kind: itemKindFact, fact: message})
 	return nil
 }
 
@@ -58,13 +59,16 @@ func (b *Blackboard) Query[T any](predicate func(T) bool) []T {
 	}
 	h := b.history[T]()
 	h.mu.Lock()
-	size := 0
-	for _, segment := range h.segments {
-		size += len(segment)
-	}
-	candidates := make([]T, 0, size)
-	for _, segment := range h.segments {
-		candidates = append(candidates, segment...)
+	candidates := make([]T, 0, len(h.items))
+	for _, entry := range h.items {
+		switch entry.kind {
+		case itemKindFact:
+			candidates = append(candidates, entry.fact)
+		case itemKindCompletion:
+		default:
+			h.mu.Unlock()
+			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
+		}
 	}
 	h.mu.Unlock()
 
@@ -92,26 +96,34 @@ func (b *Blackboard) history[T any]() *history[T] {
 		return existing.(*history[T])
 	}
 	h := &history[T]{
-		segments:      []segment[T]{nil},
 		subscriptions: make(map[*subscriptionState[T]]struct{}),
 	}
 	b.histories[key] = h
 	return h
 }
 
-type segment[T any] []T
+type itemKind string
+
+const (
+	itemKindFact       itemKind = "Fact"
+	itemKindCompletion itemKind = "Completion"
+)
+
+type item[T any] struct {
+	kind itemKind
+	fact T
+}
 
 type history[T any] struct {
 	mu            sync.Mutex
-	segments      []segment[T]
+	items         []item[T]
 	openSources   int
 	subscriptions map[*subscriptionState[T]]struct{}
 }
 
 // append and signal require the history mutex.
-func (h *history[T]) append(message T) {
-	tail := len(h.segments) - 1
-	h.segments[tail] = append(h.segments[tail], message)
+func (h *history[T]) append(entry item[T]) {
+	h.items = append(h.items, entry)
 	h.signal()
 }
 

@@ -25,8 +25,7 @@ type subscriptionState[T any] struct {
 	onError          func(error) ErrorResult
 	afterCancelation func()
 	wake             chan struct{}
-	segmentIndex     int
-	factIndex        int
+	itemIndex        int
 	canceled         bool
 	failure          error
 }
@@ -174,23 +173,26 @@ func (s *subscriptionState[T]) run() {
 			<-s.wake
 			continue
 		}
-		if s.factIndex == len(h.segments[s.segmentIndex]) {
-			if s.segmentIndex+1 < len(h.segments) {
-				s.segmentIndex++
-				s.factIndex = 0
-				h.mu.Unlock()
-				if s.whenComplete != nil {
-					s.whenComplete()
-				}
-				continue
-			}
+		if s.itemIndex == len(h.items) {
 			h.mu.Unlock()
 			<-s.wake
 			continue
 		}
-		message := h.segments[s.segmentIndex][s.factIndex]
-		s.factIndex++
+		entry := h.items[s.itemIndex]
+		s.itemIndex++
 		h.mu.Unlock()
+
+		switch entry.kind {
+		case itemKindCompletion:
+			if s.whenComplete != nil {
+				s.whenComplete()
+			}
+			continue
+		case itemKindFact:
+		default:
+			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
+		}
+		message := entry.fact
 
 		if s.filter != nil {
 			if !s.filter(message) {

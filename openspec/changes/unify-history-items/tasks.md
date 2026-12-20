@@ -1,0 +1,14 @@
+# Tasks
+
+## 1. Replace segmented history and its consumers
+
+- [x] 1.1 Introduce private `itemKind` and `item[T]` types with explicit `"Fact"` and `"Completion"` constants; replace history segments with an initially empty item slice, and route accepted posts and last-source completion through one locked append-and-signal path. Adapt subscriptions, queries, and indexes in the same coherent change described in tasks 1.2-1.4. Verify `go test ./... -run 'Test(Source|Completion|Blackboard)'` passes after all consumers are adapted.
+- [x] 1.2 Replace subscription cursor pairs with a next-item cursor and dispatch each kind explicitly; preserve filtering, callback admission, error pause/continue, cancellation notification, and nonpolling wakeups. Verify `go test ./... -run 'Test(Completion|Subscription|Filter|Error|Retained|Cancel)'` passes, including consecutive empty lifetimes and reentrant completion coverage. Keep existing tests rather than duplicating already-covered scenarios.
+- [x] 1.3 Snapshot only fact payloads for queries under the history mutex and retain predicate execution outside locks, independent result storage, and existing compaction. Verify `go test ./... -run TestQuery` passes; extend an existing query case only if zero/nil facts interleaved with boundaries are not already covered.
+- [x] 1.4 Replace index cursor pairs and `indexChunk[T]` with a copied unindexed item suffix; consume controls without key extraction and advance past a fact only after successful map insertion. Extend existing index panic-recovery coverage with interleaved and consecutive completion items, verifying retry without duplication and later appended facts using `go test ./... -run TestIndex`.
+- [x] 1.5 Add focused regression coverage in the existing test files for any remaining zero/nil fact-versus-completion distinction and explicit invalid-kind rejection. Verify mixed replay preserves fact and completion order, and test synchronous invalid-kind handling through queries/indexes without leaving locks held; do not trigger an unrecoverable worker panic in-process. Confirm the tests covering these cases pass.
+
+## 2. Verify the integrated refactor
+
+- [x] 2.1 Format all touched Go files with `gofmt`, then run `go test -race ./...` and `go vet ./...`; verify all commands succeed and formatting leaves no further changes.
+- [x] 2.2 Inspect the final diff to verify no segmented history or two-dimensional cursor references remain, no exported API or dependency changes were introduced, and source accounting, callback admission, snapshot boundaries, and index panic progress match `design.md`. Verify `git diff --check` and `openspec validate unify-history-items --strict` pass. Keep public documentation unchanged unless an internal representation reference actually needs correction.
