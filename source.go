@@ -43,7 +43,7 @@ func (s Source[T]) Post(message T) error {
 	if state.closed {
 		return ErrSourceClosed
 	}
-	h.append(message)
+	h.append(item[T]{kind: itemKindFact, fact: message})
 	return nil
 }
 
@@ -64,8 +64,7 @@ func (s Source[T]) Close() {
 	state.closed = true
 	h.openSources--
 	if h.openSources == 0 {
-		h.segments = append(h.segments, nil)
-		h.signal()
+		h.append(item[T]{kind: itemKindCompletion})
 	}
 }
 

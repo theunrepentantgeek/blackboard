@@ -1,6 +1,7 @@
 package blackboard
 
 import (
+	"fmt"
 	"slices"
 	"sync"
 )
@@ -16,13 +17,11 @@ import (
 // lets the derived view be reclaimed. Retaining a pointer retains the board's
 // history for that type.
 type Index[T any, K comparable] struct {
-	mu      sync.Mutex
-	history *history[T]
-	keyFn   func(T) K
-	// segmentIndex and factIndex identify the first unindexed fact.
-	segmentIndex int
-	factIndex    int
-	entries      map[K][]T
+	mu        sync.Mutex
+	history   *history[T]
+	keyFn     func(T) K
+	itemIndex int
+	entries   map[K][]T
 }
 
 // CreateIndex creates an independent index of the retained facts of the exact
@@ -102,43 +101,24 @@ func (i *Index[T, K]) validate() {
 	}
 }
 
-type indexChunk[T any] struct {
-	segmentIndex int
-	factIndex    int
-	facts        []T
-}
-
 // catchUp requires the index mutex. It copies the unindexed suffix under the
 // history lock, then extracts keys outside it, advancing the cursor after each
 // successful insertion so a panic leaves every earlier fact indexed exactly once.
 func (i *Index[T, K]) catchUp() {
 	h := i.history
 	h.mu.Lock()
-	var chunks []indexChunk[T]
-	for segmentIndex := i.segmentIndex; segmentIndex < len(h.segments); segmentIndex++ {
-		start := 0
-		if segmentIndex == i.segmentIndex {
-			start = i.factIndex
-		}
-		if pending := h.segments[segmentIndex][start:]; len(pending) != 0 {
-			chunks = append(chunks, indexChunk[T]{
-				segmentIndex: segmentIndex,
-				factIndex:    start,
-				facts:        slices.Clone(pending),
-			})
-		}
-	}
-	endSegment := len(h.segments) - 1
-	endFact := len(h.segments[endSegment])
+	pending := slices.Clone(h.items[i.itemIndex:])
 	h.mu.Unlock()
 
-	for _, chunk := range chunks {
-		i.segmentIndex, i.factIndex = chunk.segmentIndex, chunk.factIndex
-		for _, fact := range chunk.facts {
-			key := i.keyFn(fact)
-			i.entries[key] = append(i.entries[key], fact)
-			i.factIndex++
+	for _, entry := range pending {
+		switch entry.kind {
+		case itemKindFact:
+			key := i.keyFn(entry.fact)
+			i.entries[key] = append(i.entries[key], entry.fact)
+		case itemKindCompletion:
+		default:
+			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
 		}
+		i.itemIndex++
 	}
-	i.segmentIndex, i.factIndex = endSegment, endFact
 }

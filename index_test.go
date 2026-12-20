@@ -326,6 +326,8 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	b := NewBlackBoard()
 	for _, note := range []string{"1", "2", "3"} {
 		g.Expect(b.Post(indexedClue{ID: "a", Note: note})).To(Succeed())
+		b.Open[indexedClue]().Close()
+		b.Open[indexedClue]().Close()
 	}
 	failure := errors.New("key panic")
 	fail := true
@@ -340,12 +342,15 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	g.Expect(func() { index.Lookup("a") }).To(PanicWith(failure))
 	g.Expect(extracted).To(Equal([]string{"1", "2"}))
 	g.Expect(b.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
+	b.Open[indexedClue]().Close()
 	g.Expect(b.Query(func(indexedClue) bool { return true })).To(HaveLen(4))
 
 	fail = false
 	g.Expect(index.Lookup("a")).To(Equal([]indexedClue{
 		{ID: "a", Note: "1"}, {ID: "a", Note: "2"}, {ID: "a", Note: "3"}, {ID: "a", Note: "4"},
 	}))
+	g.Expect(extracted).To(Equal([]string{"1", "2", "2", "3", "4"}))
+	g.Expect(index.Lookup("a")).To(HaveLen(4))
 	g.Expect(extracted).To(Equal([]string{"1", "2", "2", "3", "4"}))
 }
 

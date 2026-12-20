@@ -60,3 +60,36 @@ func TestZeroSubscriptionControlsPanic(t *testing.T) {
 	g.Expect(func() { sub.Error() }).To(Panic())
 	g.Expect(sub.ClearError).To(Panic())
 }
+
+func TestHistoryConsumersRejectInvalidKindsWithoutHoldingLocks(t *testing.T) {
+	for _, kind := range []itemKind{"", "Unexpected"} {
+		for name, consumer := range map[string]func(*Blackboard) func() []int{
+			"query": func(b *Blackboard) func() []int {
+				return func() []int { return b.Query(func(int) bool { return true }) }
+			},
+			"index": func(b *Blackboard) func() []int {
+				index := b.CreateIndex(func(int) int { return 0 })
+				return func() []int { return index.Lookup(0) }
+			},
+		} {
+			t.Run(name+"/"+string(kind), func(t *testing.T) {
+				g := NewWithT(t)
+				b := NewBlackBoard()
+				read := consumer(b)
+				h := b.history[int]()
+				h.mu.Lock()
+				h.items = append(h.items, item[int]{kind: kind, fact: 1})
+				h.mu.Unlock()
+
+				g.Expect(func() { read() }).To(PanicWith(MatchRegexp("invalid history item kind")))
+				if !h.mu.TryLock() {
+					t.Fatal("history mutex held after invalid-kind panic")
+				}
+				h.items[0].kind = itemKindFact
+				h.mu.Unlock()
+				g.Expect(b.Post(2)).To(Succeed())
+				g.Expect(read()).To(Equal([]int{1, 2}))
+			})
+		}
+	}
+}
