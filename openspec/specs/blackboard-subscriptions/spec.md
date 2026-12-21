@@ -8,7 +8,7 @@ Let independent participants process a board's accumulated and newly posted know
 
 ### Requirement: Typed subscription creation
 
-The board SHALL expose `Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription`, accepting zero or more options. `SubscribeWithFilter` SHALL remain absent. A subscription SHALL process only facts and boundaries retained under the exact type `T`. Subscriptions SHALL be constructed through this method; a zero-value `Subscription` SHALL be invalid.
+The board SHALL expose `Subscribe[F any](callback func(F) error, options ...SubscriptionOption) Subscription`, accepting zero or more options. `SubscribeWithFilter` SHALL remain absent. A subscription SHALL process only facts and boundaries retained under the exact type `F`. Subscriptions SHALL be constructed through this method; a zero-value `Subscription` SHALL be invalid.
 
 #### Scenario: Only the requested type is delivered
 
@@ -19,11 +19,11 @@ The board SHALL expose `Subscribe[T any](callback func(T) error, options ...Subs
 
 - **WHEN** an application calls `Subscribe(callback)`
 - **THEN** it creates an unfiltered subscription with no completion callback
-- **AND** it consumes boundaries without terminating and remains active until canceled
+- **AND** it processes boundaries without terminating and remains active until canceled
 
 ### Requirement: Invalid subscription inputs fail synchronously
 
-Nil message callbacks, nil options, explicitly nil filter or completion functions, and filters whose argument type differs from `T` SHALL cause a synchronous panic before any worker starts. An invalid supplied option SHALL NOT be hidden by a later replacement. Control operations on a zero-value `Subscription` SHALL panic synchronously.
+Nil fact callbacks, nil options, explicitly nil filter or completion functions, and filters whose argument type differs from `F` SHALL cause a synchronous panic before any worker starts. An invalid supplied option SHALL NOT be hidden by a later replacement. Control operations on a zero-value `Subscription` SHALL panic synchronously.
 
 #### Scenario: Participant registration is invalid
 
@@ -85,11 +85,11 @@ Each subscription SHALL start at the beginning of its exact type's retained hist
 
 ### Requirement: Independent serial asynchronous dispatch
 
-Each subscription SHALL dispatch automatically on its own goroutine and process at most one fact or boundary at a time. Its filters, message callbacks, and completion callbacks SHALL NOT overlap with one another. Different subscriptions SHALL progress independently; no relative callback order across subscriptions SHALL be guaranteed.
+Each subscription SHALL dispatch automatically on its own goroutine and process at most one fact or boundary at a time. Its filters, fact callbacks, and completion callbacks SHALL NOT overlap with one another. Different subscriptions SHALL progress independently; no relative callback order across subscriptions SHALL be guaranteed.
 
 #### Scenario: One participant cannot process two entries concurrently
 
-- **WHEN** a subscription's message callback is still processing a fact and another fact or boundary is available
+- **WHEN** a subscription's fact callback is still processing a fact and another fact or boundary is available
 - **THEN** processing of that next entry waits until the callback returns
 
 #### Scenario: Another participant can make progress
@@ -105,12 +105,12 @@ Each subscription SHALL dispatch automatically on its own goroutine and process 
 
 ### Requirement: Filtered entries advance only their own subscription
 
-A filtered subscription SHALL evaluate its predicate once per examined fact before invoking its message callback. False SHALL skip that callback and advance past the fact; true SHALL pass the same fact to the callback. Boundaries SHALL NOT be passed to or suppressed by filters. Filtering SHALL NOT change retained history or another subscription's progress.
+A filtered subscription SHALL evaluate its predicate once per examined fact before invoking its fact callback. False SHALL skip that callback and advance past the fact; true SHALL pass the same fact to the callback. Boundaries SHALL NOT be passed to or suppressed by filters. Filtering SHALL NOT change retained history or another subscription's progress.
 
 #### Scenario: Historical and live entries use the same filter
 
 - **WHEN** historical and newly posted facts contain both matching and non-matching values
-- **THEN** the message callback receives only accepted facts, in append order
+- **THEN** the fact callback receives only accepted facts, in append order
 
 #### Scenario: Rejected knowledge remains available to other participants
 
@@ -125,11 +125,11 @@ A filtered subscription SHALL evaluate its predicate once per examined fact befo
 
 ### Requirement: Callback errors pause processing and remain observable
 
-A subscription SHALL expose `Error() error`. Before failure it SHALL return nil. Unless handled by `OnError`, a non-nil message callback result SHALL become the stored error and pause all later history processing, including filters and boundary notifications, until cleared or canceled. Failure SHALL consume the failing fact and affect only that subscription.
+A subscription SHALL expose `Error() error`. Before failure it SHALL return nil. Unless handled by `OnError`, a non-nil fact callback result SHALL become the stored error and pause all later history processing, including filters and boundary notifications, until cleared or canceled. The subscription SHALL move past the failed fact without retrying it; failure SHALL affect only that subscription.
 
 #### Scenario: Failure stops later processing
 
-- **WHEN** a message callback returns a non-nil error for a fact and no handler is configured or the handler chooses pause
+- **WHEN** a fact callback returns a non-nil error for a fact and no handler is configured or the handler chooses pause
 - **THEN** `Error()` returns that error
 - **AND** neither the next fact's filter or callback nor a pending boundary notification runs while the error remains uncleared
 
@@ -141,32 +141,32 @@ A subscription SHALL expose `Error() error`. Before failure it SHALL return nil.
 
 #### Scenario: Failure of the final entry delays completion
 
-- **WHEN** a message callback fails, no handler is configured or the handler chooses pause, and the last source closes after that fact
+- **WHEN** a fact callback fails, no handler is configured or the handler chooses pause, and the last source closes after that fact
 - **THEN** `WhenComplete` does not run while the error remains uncleared
 - **AND** `ClearError()` permits the subscription to process the boundary without replaying the failed fact or requiring another post
 
 ### Requirement: Error handlers decide whether failed subscriptions pause
 
-The package SHALL expose `OnError(func(error) ErrorResult) SubscriptionOption`, with string-backed `ErrorResult` constants `PauseSubscription` and `ContinueSubscription`, represented as `"Pause"` and `"Continue"`. The handler SHALL run once per non-nil message callback error on the subscription worker outside library locks. A nil handler SHALL panic synchronously. An unrecognized result SHALL panic on the worker.
+The package SHALL expose `OnError(func(error) ErrorResult) SubscriptionOption`, with string-backed `ErrorResult` constants `PauseSubscription` and `ContinueSubscription`, represented as `"Pause"` and `"Continue"`. The handler SHALL run once per non-nil fact callback error on the subscription worker outside library locks. A nil handler SHALL panic synchronously. An unrecognized result SHALL panic on the worker.
 
 #### Scenario: An error is handled and processing continues
 
-- **WHEN** a message callback fails and its error handler returns `ContinueSubscription`
-- **THEN** the failed fact is consumed without retry
+- **WHEN** a fact callback fails and its error handler returns `ContinueSubscription`
+- **THEN** the subscription moves past the failed fact without retrying it
 - **AND** the error is handled and is not stored
 - **AND** the subscription processes subsequent facts and boundaries in order
 
 #### Scenario: An error handler chooses to pause
 
-- **WHEN** a message callback fails and its error handler returns `PauseSubscription`
+- **WHEN** a fact callback fails and its error handler returns `PauseSubscription`
 - **THEN** the error is stored and processing pauses until cleared or canceled
 - **AND** the failed fact is not retried
 
 #### Scenario: Error visibility while the handler decides
 
-- **WHEN** the error handler is running after a message callback fails
+- **WHEN** the error handler is running after a fact callback fails
 - **THEN** the pending failure is not yet visible through `Error()`
-- **AND** `ClearError()` does not acknowledge or clear that pending failure
+- **AND** `ClearError()` does not clear that pending failure
 - **AND** a later `PauseSubscription` result stores the failure
 
 #### Scenario: Invalid handler result
@@ -186,10 +186,10 @@ The package SHALL expose `OnError(func(error) ErrorResult) SubscriptionOption`, 
 
 #### Scenario: Cancellation does not suppress the handler for a failed callback
 
-- **WHEN** an admitted message callback returns an error after its subscription is canceled
+- **WHEN** an admitted fact callback returns an error after its subscription is canceled
 - **THEN** its configured error handler still runs once
 - **AND** `Cancel()` does not wait for the handler
-- **AND** no later message or completion callback is admitted
+- **AND** no later fact or completion callback is admitted
 
 #### Scenario: Handler finishes after cancellation
 
@@ -200,7 +200,7 @@ The package SHALL expose `OnError(func(error) ErrorResult) SubscriptionOption`, 
 
 #### Scenario: Completion follows a handled failure
 
-- **WHEN** the final message before a retained boundary fails and the handler returns `ContinueSubscription`
+- **WHEN** the final fact before a retained boundary fails and the handler returns `ContinueSubscription`
 - **THEN** the completion callback runs after the handler returns unless cancellation suppresses it
 - **AND** no error clearance or new post is required
 
@@ -217,23 +217,23 @@ A subscription SHALL expose `ClearError()` with no return value. On an errored, 
 
 - **WHEN** an entry's callback fails and `ClearError()` is subsequently called
 - **THEN** that entry is not replayed
-- **AND** already queued later entries resume processing in order
+- **AND** the subscription resumes processing pending later facts and boundaries in order
 - **AND** `Error()` returns nil unless a later callback has already failed
 
-#### Scenario: Clearing while a callback is active is not advance acknowledgement
+#### Scenario: Clearing while a callback is active does not pre-clear a later error
 
 - **WHEN** `ClearError()` is called while no error is stored and the active callback subsequently returns an error
 - **THEN** the new error is stored and processing pauses
 
 ### Requirement: Cancellation is non-blocking and terminal
 
-A subscription SHALL expose `Cancel()` with no return value. Cancellation SHALL return without waiting for user code, prevent admission of further message or completion callbacks, and terminate the dispatch goroutine once active user code returns. An already admitted callback can finish. Cancellation SHALL be idempotent and SHALL NOT be reversed by `ClearError()`.
+A subscription SHALL expose `Cancel()` with no return value. Cancellation SHALL return without waiting for user code, prevent admission of further fact or completion callbacks, and terminate the dispatch goroutine once active user code returns. An already admitted callback can finish. Cancellation SHALL be idempotent and SHALL NOT be reversed by `ClearError()`.
 
 #### Scenario: Cancellation does not wait for a callback
 
-- **WHEN** `Cancel()` is called while a message callback is active
+- **WHEN** `Cancel()` is called while a fact callback is active
 - **THEN** it returns without waiting for that callback
-- **AND** after that callback finishes no later message or completion callback is admitted
+- **AND** after that callback finishes no later fact or completion callback is admitted
 
 #### Scenario: An idle or errored subscription is canceled
 
@@ -279,26 +279,26 @@ The package SHALL expose `AfterCancelation(func()) SubscriptionOption`. If confi
 
 #### Scenario: Another goroutine cancels an active callback
 
-- **WHEN** another goroutine calls `Cancel()` while a message callback is blocked and later facts and a source boundary are pending
-- **THEN** `Cancel()` returns without waiting for the message callback
-- **AND** the cancellation notification runs only after the message callback returns
+- **WHEN** another goroutine calls `Cancel()` while a fact callback is blocked and later facts and a source boundary are pending
+- **THEN** `Cancel()` returns without waiting for the fact callback
+- **AND** the cancellation notification runs only after the fact callback returns
 - **AND** the later facts and pending completion callback are not dispatched
 
-#### Scenario: A message callback cancels its own subscription
+#### Scenario: A fact callback cancels its own subscription
 
-- **WHEN** a message callback calls `Cancel()` through its safely published handle and then returns
+- **WHEN** a fact callback calls `Cancel()` through its safely published handle and then returns
 - **THEN** the control call returns without waiting for the notification
-- **AND** the notification runs after the message callback returns
+- **AND** the notification runs after the fact callback returns
 
 #### Scenario: A filter or completion callback is active during cancellation
 
 - **WHEN** cancellation occurs during an admitted filter or `WhenComplete` callback
 - **THEN** the cancellation notification waits for that code to return
-- **AND** an active filter does not admit its message callback after cancellation
+- **AND** an active filter does not admit its fact callback after cancellation
 
-#### Scenario: An admitted message fails after cancellation
+#### Scenario: An admitted fact fails after cancellation
 
-- **WHEN** an admitted message callback returns an error after its subscription is canceled
+- **WHEN** an admitted fact callback returns an error after its subscription is canceled
 - **THEN** the cancellation notification waits for any configured `OnError` handler to return and for the resulting error disposition to be applied
 - **AND** `Error()` in the cancellation notification observes the stored error if there is no handler or the handler returns `PauseSubscription`, and observes no error if the handler returns `ContinueSubscription`
 
@@ -362,13 +362,13 @@ The package SHALL expose `AfterCancelation(func()) SubscriptionOption`. If confi
 
 ### Requirement: Subscription behavior is configured with functional options
 
-The package SHALL retain `type SubscriptionOption func(*config)` with unexported `config`, `WithFilter[T any](predicate func(T) bool) SubscriptionOption`, and `WhenComplete(callback func()) SubscriptionOption`. `Subscribe` SHALL apply options in order to a fresh config. Filters SHALL evaluate facts once each; `WhenComplete` SHALL configure boundary notifications. The last valid option of each kind SHALL replace earlier values.
+The package SHALL retain `type SubscriptionOption func(*config)` with unexported `config`, `WithFilter[F any](predicate func(F) bool) SubscriptionOption`, and `WhenComplete(callback func()) SubscriptionOption`. `Subscribe` SHALL apply options in order to a fresh config. Filters SHALL evaluate facts once each; `WhenComplete` SHALL configure boundary notifications. The last valid option of each kind SHALL replace earlier values.
 
 #### Scenario: Filtering and completion options are combined
 
 - **WHEN** a subscription supplies both `WithFilter(predicate)` and `WhenComplete(done)`
-- **THEN** its message callback receives only accepted facts
-- **AND** its completion callback runs at each boundary after all earlier facts have been consumed or filtered and all earlier message callbacks have returned successfully or their errors have been handled or cleared
+- **THEN** its fact callback receives only accepted facts
+- **AND** its completion callback runs at each boundary after the subscription processes all earlier facts, including filtered facts, and all earlier fact callbacks have returned successfully or their errors have been handled or cleared
 
 #### Scenario: Repeated filters replace rather than combine
 
@@ -403,17 +403,17 @@ An active subscription with no pending history SHALL wait without busy-waiting o
 
 ### Requirement: Retained boundaries notify without terminating subscriptions
 
-For each retained boundary a subscription reaches, its optional `WhenComplete` callback SHALL run once, serially on its worker outside library locks, unless canceled before admission. Earlier facts SHALL be consumed or filtered, and earlier callback errors handled or cleared, before notification. Processing SHALL continue after the callback returns; only `Cancel()` SHALL terminate the subscription.
+For each retained boundary a subscription reaches, its optional `WhenComplete` callback SHALL run once, serially on its worker outside library locks, unless canceled before admission. Before notification, the subscription SHALL process earlier facts, including filtered facts, and earlier callback errors SHALL be handled or cleared. Processing SHALL continue after the callback returns; only `Cancel()` SHALL terminate the subscription.
 
 #### Scenario: Catching up without a boundary is not completion
 
-- **WHEN** a subscription consumes every current fact but there is no pending boundary, including when no sources have ever opened
+- **WHEN** a subscription processes every current fact but there is no pending boundary, including when no sources have ever opened
 - **THEN** it waits without invoking its completion callback
 
-#### Scenario: The final message callback before a boundary is still active
+#### Scenario: The final fact callback before a boundary is still active
 
-- **WHEN** a boundary is retained after a fact whose message callback has not returned
-- **THEN** the completion callback waits for that message callback to return and for any resulting error to be handled or cleared
+- **WHEN** a boundary is retained after a fact whose fact callback has not returned
+- **THEN** the completion callback waits for that fact callback to return and for any resulting error to be handled or cleared
 
 #### Scenario: Sources reopen before a slow subscriber catches up
 
@@ -430,20 +430,20 @@ For each retained boundary a subscription reaches, its optional `WhenComplete` c
 #### Scenario: An empty source lifetime completes
 
 - **WHEN** a subscription encounters a boundary from an empty source lifetime
-- **THEN** its completion callback runs once for that boundary without a message callback
+- **THEN** its completion callback runs once for that boundary without a fact callback
 - **AND** consecutive empty lifetimes produce separate notifications
 
 #### Scenario: A subscription has no completion callback
 
 - **WHEN** a subscription without `WhenComplete` encounters one or more boundaries
-- **THEN** it consumes those boundaries without terminating
+- **THEN** it processes those boundaries without terminating
 - **AND** it processes later facts normally until canceled
 
 #### Scenario: Completion does not permit permanent output closure
 
 - **WHEN** a completion callback returns without canceling its subscription and a later fact is posted
 - **THEN** that subscription remains eligible to deliver the later fact
-- **AND** the completion callback does not establish a final no-more-message guarantee
+- **AND** the completion callback does not establish a final no-more-fact guarantee
 
 #### Scenario: A completion callback uses the board or subscription controls
 
@@ -455,7 +455,7 @@ For each retained boundary a subscription reaches, its optional `WhenComplete` c
 
 - **WHEN** a completion callback calls its subscription's `Cancel()` through a safely published handle
 - **THEN** it can return without a library-induced deadlock
-- **AND** no later message or boundary callback is admitted
+- **AND** no later fact or boundary callback is admitted
 - **AND** cancellation creates no extra completion notification
 
 #### Scenario: A completion callback panics

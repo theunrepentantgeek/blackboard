@@ -12,13 +12,13 @@ The library SHALL provide `NewBlackBoard() *Blackboard` to create an empty, usab
 
 #### Scenario: A new cause starts empty
 
-- **WHEN** an application creates a board and subscribes to a message type
-- **THEN** the subscription receives no messages until knowledge of that type is posted to that board
+- **WHEN** an application creates a board and subscribes to a fact type
+- **THEN** the subscription receives no facts until knowledge of that type is posted to that board
 
 #### Scenario: Separate causes do not share knowledge
 
-- **WHEN** an application posts a message to one board
-- **THEN** subscriptions on a different board receive no message from that post
+- **WHEN** an application posts a fact to one board
+- **THEN** subscriptions on a different board receive no fact from that post
 
 ### Requirement: Invalid board use fails synchronously
 
@@ -31,12 +31,12 @@ Operations on a nil or zero-value board SHALL panic synchronously rather than si
 
 ### Requirement: Typed posting
 
-The board SHALL expose `Post[T any](message T) error`. A successful call SHALL return nil and append one message under the exact Go type argument `T`. Repeated successful posts of an equal value SHALL remain separate entries. Posting SHALL use Go value-assignment semantics, without deep-copying referenced data.
+The board SHALL expose `Post[F any](fact F) error`. A successful call SHALL return nil and append one fact under the exact Go type argument `F`. Repeated successful posts of an equal value SHALL remain separate entries. Posting SHALL use Go value-assignment semantics, without deep-copying referenced data.
 
-#### Scenario: A posted message is available after the call returns
+#### Scenario: A posted fact is available after the call returns
 
-- **WHEN** `Post[T]` returns nil and a new subscription for `T` is created
-- **THEN** the posted message is available for that subscription's historical delivery
+- **WHEN** `Post[F]` returns nil and a new subscription for `F` is created
+- **THEN** the posted fact is available for that subscription's historical delivery
 
 #### Scenario: Defined types remain distinct
 
@@ -69,7 +69,7 @@ The board SHALL retain every posted fact and completion boundary in memory for i
 - **WHEN** facts and boundaries are recorded before any subscriptions exist and a subscription is later created
 - **THEN** the complete fact and boundary sequence for its exact type is available in append order
 
-#### Scenario: Existing consumption does not exhaust knowledge
+#### Scenario: Existing processing does not exhaust knowledge
 
 - **WHEN** one subscription has processed all facts and boundaries and another subscription for the same type is created
 - **THEN** the new subscription can process the complete history independently
@@ -85,7 +85,7 @@ The board SHALL support concurrent direct and source posting, source opening and
 
 #### Scenario: Concurrent participants contribute knowledge
 
-- **WHEN** multiple goroutines successfully post messages of the same type concurrently
+- **WHEN** multiple goroutines successfully post facts of the same type concurrently
 - **THEN** every successful post contributes one retained fact
 - **AND** all unfiltered, non-canceled subscriptions processing those facts successfully observe the same order
 
@@ -118,23 +118,23 @@ Direct and source posting SHALL NOT invoke subscription callbacks or filters on 
 
 #### Scenario: A participant is blocked
 
-- **WHEN** one subscription's callback is blocked and another message is successfully posted through the board or an open source
+- **WHEN** one subscription's callback is blocked and another fact is successfully posted through the board or an open source
 - **THEN** the post can return without that callback completing
 - **AND** other active subscriptions can process the new fact independently
 
 ### Requirement: Completion does not execute or wait for participant work
 
-Source opening and closure SHALL NOT invoke user filters, message callbacks, or completion callbacks on the calling goroutine or wait for their completion. A blocked or errored subscription SHALL NOT prevent recording a boundary or independent subscriptions from observing it.
+Source opening and closure SHALL NOT invoke user filters, fact callbacks, or completion callbacks on the calling goroutine or wait for their completion. A blocked or errored subscription SHALL NOT prevent recording a boundary or independent subscriptions from observing it.
 
 #### Scenario: A participant is blocked during completion
 
-- **WHEN** a subscription's message callback is blocked and the last source for its type closes
+- **WHEN** a subscription's fact callback is blocked and the last source for its type closes
 - **THEN** `Close()` returns without waiting for that callback
 - **AND** independent subscriptions can process the boundary
 
 ### Requirement: Synchronous exact-type history queries
 
-The board SHALL expose `Query[T any](predicate func(T) bool) []T`. It SHALL synchronously return every candidate fact accepted by the predicate from the retained history of the exact type `T` on that board, in append order and preserving duplicates. Boundaries SHALL NOT be returned or passed to predicates. Querying SHALL NOT resolve latest versions or deduplicate knowledge.
+The board SHALL expose `Query[F any](predicate func(F) bool) []F`. It SHALL synchronously return every candidate fact accepted by the predicate from the retained history of the exact type `F` on that board, in append order and preserving duplicates. Boundaries SHALL NOT be returned or passed to predicates. Querying SHALL NOT resolve latest versions or deduplicate knowledge.
 
 #### Scenario: Matching entries retain order and multiplicity
 
@@ -198,7 +198,7 @@ A query SHALL evaluate its predicate on the calling goroutine, once per candidat
 
 #### Scenario: A subscription queries the board
 
-- **WHEN** a subscription callback queries its own message type
+- **WHEN** a subscription callback queries its own fact type
 - **THEN** the query can finish without a library-induced deadlock
 - **AND** its candidates include the fact whose callback is running
 
@@ -262,7 +262,7 @@ Querying SHALL NOT remove retained facts or boundaries, advance subscription cur
 
 ### Requirement: Independently owned typed sources
 
-The board SHALL expose `Open[T any]() Source[T]`. Each call SHALL synchronously register one independent open source for the exact type `T` on that board. Opening SHALL neither append a fact nor record a completion boundary. Copies of a valid source handle SHALL share one lifetime rather than register additional sources.
+The board SHALL expose `Open[F any]() Source[F]`. Each call SHALL synchronously register one independent open source for the exact type `F` on that board. Opening SHALL neither append a fact nor record a completion boundary. Copies of a valid source handle SHALL share one lifetime rather than register additional sources.
 
 #### Scenario: Multiple producers register
 
@@ -278,18 +278,18 @@ The board SHALL expose `Open[T any]() Source[T]`. Each call SHALL synchronously 
 
 #### Scenario: Another source opens after all earlier sources close
 
-- **WHEN** all sources for `T` have closed and `Open[T]()` is called again
+- **WHEN** all sources for `F` have closed and `Open[F]()` is called again
 - **THEN** a fresh usable source is registered without discarding history or prior boundaries
 - **AND** the closed handles remain closed
 
 ### Requirement: Typed posting through a source
 
-`Source[T]` SHALL expose `Post(message T) error`. A successful post SHALL return nil and append one fact to its board's exact-type history using ordinary Go assignment, preserving duplicates and referenced data. Posting through a closed source SHALL return an error matching `ErrSourceClosed` through `errors.Is` and SHALL NOT append a fact.
+`Source[F]` SHALL expose `Post(fact F) error`. A successful post SHALL return nil and append one fact to its board's exact-type history using ordinary Go assignment, preserving duplicates and referenced data. Posting through a closed source SHALL return an error matching `ErrSourceClosed` through `errors.Is` and SHALL NOT append a fact.
 
 #### Scenario: Sources share one fact history
 
-- **WHEN** two open sources for `T` successfully post facts
-- **THEN** queries and subscriptions for `T` observe those facts in the board's shared append order
+- **WHEN** two open sources for `F` successfully post facts
+- **THEN** queries and subscriptions for `F` observe those facts in the board's shared append order
 
 #### Scenario: Nil and zero values are facts
 
@@ -304,7 +304,7 @@ The board SHALL expose `Open[T any]() Source[T]`. Each call SHALL synchronously 
 
 ### Requirement: Source closure is permanent and idempotent
 
-`Source[T]` SHALL expose `Close()` with no return value. It SHALL close only that source and unregister it exactly once. Repeated sequential or concurrent closes, including through handle copies, SHALL have no additional effect. Closing SHALL NOT discard retained history, close other sources, cancel subscriptions, or prevent new sources from opening.
+`Source[F]` SHALL expose `Close()` with no return value. It SHALL close only that source and unregister it exactly once. Repeated sequential or concurrent closes, including through handle copies, SHALL have no additional effect. Closing SHALL NOT discard retained history, close other sources, cancel subscriptions, or prevent new sources from opening.
 
 #### Scenario: Copies close the same source
 
@@ -324,7 +324,7 @@ Each transition from one open source to zero open sources for an exact type SHAL
 
 #### Scenario: The final source closes
 
-- **WHEN** the last open source for `T` closes after successful posts
+- **WHEN** the last open source for `F` closes after successful posts
 - **THEN** one boundary is retained after those facts
 - **AND** existing and future subscriptions can observe that boundary
 
@@ -335,7 +335,7 @@ Each transition from one open source to zero open sources for an exact type SHAL
 
 #### Scenario: No source has ever opened
 
-- **WHEN** a board has zero sources for `T`, including after direct posts only
+- **WHEN** a board has zero sources for `F`, including after direct posts only
 - **THEN** that condition alone records no completion boundary
 
 #### Scenario: A new source opens before a subscriber catches up
@@ -345,11 +345,11 @@ Each transition from one open source to zero open sources for an exact type SHAL
 
 ### Requirement: Direct posting rejects active sources
 
-The package SHALL expose `ErrSourcesOpen`. `board.Post[T]` SHALL return an error matching it through `errors.Is` without appending whenever any source for `T` is open on that board. With no open sources, direct posting SHALL append normally, including before the first source lifetime and after any boundary. Direct posts SHALL NOT record completion boundaries.
+The package SHALL expose `ErrSourcesOpen`. `board.Post[F]` SHALL return an error matching it through `errors.Is` without appending whenever any source for `F` is open on that board. With no open sources, direct posting SHALL append normally, including before the first source lifetime and after any boundary. Direct posts SHALL NOT record completion boundaries.
 
 #### Scenario: A direct post conflicts with an open source
 
-- **WHEN** an application calls `board.Post[T]` while one or more sources for `T` are open
+- **WHEN** an application calls `board.Post[F]` while one or more sources for `F` are open
 - **THEN** the call returns an error matching `ErrSourcesOpen`
 - **AND** no rejected fact is retained
 
@@ -361,14 +361,14 @@ The package SHALL expose `ErrSourcesOpen`. `board.Post[T]` SHALL return an error
 
 #### Scenario: Other types and boards remain independent
 
-- **WHEN** a source for `T` is open on one board and a direct post targets a different exact type or a different board
+- **WHEN** a source for `F` is open on one board and a direct post targets a different exact type or a different board
 - **THEN** that source does not cause the post to be rejected
 
 ### Requirement: Invalid source use fails synchronously
 
-Operations on a zero-value `Source[T]` SHALL panic synchronously rather than initialize a source, append facts, record boundaries, or silently ignore closure.
+Operations on a zero-value `Source[F]` SHALL panic synchronously rather than initialize a source, append facts, record boundaries, or silently ignore closure.
 
 #### Scenario: A source was not opened through a board
 
-- **WHEN** `Post` or `Close` is called on a zero-value `Source[T]`
+- **WHEN** `Post` or `Close` is called on a zero-value `Source[F]`
 - **THEN** the operation panics on the calling goroutine without changing board state

@@ -86,18 +86,18 @@ subscription.
 | API | Purpose |
 | --- | --- |
 | `blackboard.NewBlackBoard()` | Create an independent board. The zero value is invalid; do not copy a board. |
-| `board.Post(message)` | Append when no sources for the exact type are open, without creating a boundary. An explicit type argument is supported. |
-| `board.Open[T]()` | Register an independent typed source. Opening adds no history; fresh sources can open after earlier ones close. |
-| `source.Post(message)` | Append through this source while it is open. |
+| `board.Post(fact)` | Append when no sources for the exact type are open, without creating a boundary. An explicit type argument is supported. |
+| `board.Open[F]()` | Register an independent typed source. Opening adds no history; fresh sources can open after earlier ones close. |
+| `source.Post(fact)` | Append through this source while it is open. |
 | `source.Close()` | Close this source idempotently; the last source's closure records a completion boundary. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
 | `index.Lookup(key)` | Return all retained facts with that key, in append order with duplicates preserved. |
 | `index.GetByKey(key)` | Return the fact and `true` only when exactly one retained fact has that key. |
-| `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's message type; return a `Subscription` handle. |
-| `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact message type. |
-| `blackboard.WhenComplete(callback)` | Run once per retained boundary after earlier facts are consumed and callback errors handled or cleared; keep following history. |
-| `blackboard.OnError(handler)` | Handle each message callback error with `PauseSubscription` or `ContinueSubscription`. |
+| `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's fact type; return a `Subscription` handle. |
+| `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact fact type. |
+| `blackboard.WhenComplete(callback)` | Run once per retained boundary after the subscription processes earlier facts, including filtered facts, and callback errors are handled or cleared; keep following history. |
+| `blackboard.OnError(handler)` | Handle each fact callback error with `PauseSubscription` or `ContinueSubscription`. |
 | `blackboard.AfterCancelation(callback)` | Run once after a canceled subscription finishes admitted work and any resulting error handling. |
 | `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
@@ -169,7 +169,7 @@ filters, completion functions, error handlers, or options panic synchronously,
 as does registering a filter for a different exact type. Panics in user code are
 not recovered, and an unrecognized error handler result panics on the worker.
 
-An `OnError` handler runs once per failed message callback, on the same worker
+An `OnError` handler runs once per failed fact callback, on the same worker
 outside library locks. A failure is not visible via `Error()` and cannot be
 cleared while the handler runs. `PauseSubscription` (`"Pause"`) stores the error
 and pauses dispatch, as without a handler. `ContinueSubscription` (`"Continue"`)
@@ -187,7 +187,7 @@ after a completion callback. `WhenComplete` does not guarantee no later delivery
 do not permanently close a reused output channel from it. Use repeat-safe
 notifications, as in [the source example](example_test.go).
 Cancellation suppresses completion unless its callback was already admitted.
-Admitted callbacks can finish after cancellation, and an admitted message
+Admitted callbacks can finish after cancellation, and an admitted fact
 callback's error handler still runs if it fails. `Cancel()` does not wait, and an
 unhandled error remains observable even if stored after cancellation.
 `ClearError()` does nothing after cancellation.

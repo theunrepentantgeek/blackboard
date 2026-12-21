@@ -58,6 +58,14 @@ func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
 	}
 }
 
+func TestMismatchedFilterReportsFactType(t *testing.T) {
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	g.Expect(func() {
+		b.Subscribe(func(int) error { return nil }, WithFilter(func(string) bool { return true }))
+	}).To(PanicWith("blackboard: subscription filter type does not match fact type"))
+}
+
 func TestWithFilterLastOptionWins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)

@@ -317,9 +317,9 @@ func TestCallbackCanPostSubscribeAndInspectItsHandle(t *testing.T) {
 	})
 }
 
-func capture[T any](b *Blackboard) (Subscription, *[]T) {
-	var got []T
-	sub := b.Subscribe(func(value T) error {
+func capture[F any](b *Blackboard) (Subscription, *[]F) {
+	var got []F
+	sub := b.Subscribe(func(value F) error {
 		got = append(got, value)
 		return nil
 	})
