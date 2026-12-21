@@ -8,7 +8,7 @@ Provide optional keyed views of retained facts for efficient repeated lookups wi
 
 ### Requirement: Typed index creation
 
-The board SHALL expose `CreateIndex[T any, K comparable](keyFn func(T) K) *Index[T, K]`. An index SHALL refer to the exact type `T` on that board. Creation SHALL NOT run the key function or start a subscription worker.
+The board SHALL expose `CreateIndex[F any, K comparable](keyFn func(F) K) *Index[F, K]`. An index SHALL refer to the exact type `F` on that board. Creation SHALL NOT run the key function or start a subscription worker.
 
 #### Scenario: An index is created after posts
 - **WHEN** an index is created for a type with retained facts
@@ -37,7 +37,7 @@ A nil key function or invalid board SHALL cause index creation to panic synchron
 
 ### Requirement: Keyed lookup preserves retained facts
 
-`Lookup(key K) []T` SHALL return every retained fact whose extracted key equals the requested key, in append order and preserving duplicate posts across source lifetimes. Boundaries SHALL NOT be passed to the key function or returned. Keys use Go map equality.
+`Lookup(key K) []F` SHALL return every retained fact whose extracted key equals the requested key, in append order and preserving duplicate posts across source lifetimes. Boundaries SHALL NOT be passed to the key function or returned. Keys use Go map equality.
 
 #### Scenario: Multiple matching facts and lifetimes
 - **WHEN** facts with keys `a`, `b`, and `a` are posted, a source lifetime ends, and another `a` fact is posted
@@ -53,7 +53,7 @@ A nil key function or invalid board SHALL cause index creation to panic synchron
 
 ### Requirement: Single-result lookup requires exactly one match
 
-`GetByKey(key K) (T, bool)` SHALL return the matching fact and true if and only if exactly one retained fact matches in its snapshot. For zero or multiple matches it SHALL return the zero value of `T` and false.
+`GetByKey(key K) (F, bool)` SHALL return the matching fact and true if and only if exactly one retained fact matches in its snapshot. For zero or multiple matches it SHALL return the zero value of `F` and false.
 
 #### Scenario: One fact matches
 - **WHEN** exactly one fact matches a key
@@ -61,7 +61,7 @@ A nil key function or invalid board SHALL cause index creation to panic synchron
 
 #### Scenario: No fact or multiple facts match
 - **WHEN** zero facts or more than one fact match a key, including repeated identical posts
-- **THEN** `GetByKey` returns the zero value of `T` and false
+- **THEN** `GetByKey` returns the zero value of `F` and false
 - **AND** `Lookup` remains available to distinguish the cases
 
 ### Requirement: Lookups capture a fixed history snapshot

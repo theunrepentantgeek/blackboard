@@ -17,10 +17,10 @@ type subscriptionControl interface {
 	clearError()
 }
 
-type subscriptionState[T any] struct {
-	history          *history[T]
-	callback         func(T) error
-	filter           func(T) bool
+type subscriptionState[F any] struct {
+	history          *history[F]
+	callback         func(F) error
+	filter           func(F) bool
 	whenComplete     func()
 	onError          func(error) ErrorResult
 	afterCancelation func()
@@ -31,7 +31,7 @@ type subscriptionState[T any] struct {
 }
 
 // Subscribe starts asynchronous, serial processing of all retained and future
-// messages posted under the exact type argument T. Historical processing does
+// facts posted under the exact type argument F. Historical processing does
 // not require another post, and can begin before Subscribe returns.
 // Each retained completion boundary invokes the optional completion callback
 // after earlier facts and errors are processed. Boundaries do not terminate the
@@ -41,12 +41,12 @@ type subscriptionState[T any] struct {
 // errors pause processing.
 // A nil callback, nil option, mismatched filter type, or invalid board panics
 // synchronously without starting a worker.
-func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...SubscriptionOption) Subscription {
+func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...SubscriptionOption) Subscription {
 	if callback == nil {
 		panic("blackboard: nil subscription callback")
 	}
 	cfg := config{
-		messageType: reflect.TypeFor[T](),
+		factType: reflect.TypeFor[F](),
 	}
 	for _, option := range options {
 		if option == nil {
@@ -55,16 +55,16 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 		}
 		option(&cfg)
 	}
-	var filter func(T) bool
+	var filter func(F) bool
 	if cfg.filter != nil {
 		var ok bool
-		filter, ok = cfg.filter.(func(T) bool)
+		filter, ok = cfg.filter.(func(F) bool)
 		if !ok {
-			panic("blackboard: subscription filter type does not match message type")
+			panic("blackboard: subscription filter type does not match fact type")
 		}
 	}
-	h := b.history[T]()
-	state := &subscriptionState[T]{
+	h := b.history[F]()
+	state := &subscriptionState[F]{
 		history:          h,
 		callback:         callback,
 		filter:           filter,
@@ -83,17 +83,17 @@ func (b *Blackboard) Subscribe[T any](callback func(T) error, options ...Subscri
 }
 
 // Cancel permanently stops the subscription without waiting for user code.
-// A message or completion callback admitted before cancellation can finish.
+// A fact or completion callback admitted before cancellation can finish.
 // Admission is its logical start, even if scheduling delays entry into user code.
-// An admitted message callback still invokes its error handler if it fails.
-// No later message or completion callback is admitted. Cancel is idempotent
+// An admitted fact callback still invokes its error handler if it fails.
+// No later fact or completion callback is admitted. Cancel is idempotent
 // and safe to call from a callback or error handler. It does not wait for an
 // AfterCancelation callback.
 func (s Subscription) Cancel() {
 	s.validControl().cancel()
 }
 
-// Error returns the stored, uncleared message callback error, or nil.
+// Error returns the stored, uncleared fact callback error, or nil.
 // A failure is not stored while its error handler is running or after the
 // handler returns ContinueSubscription. Without a handler or with a
 // PauseSubscription result, the stored error pauses further processing.
@@ -117,14 +117,14 @@ func (s Subscription) validControl() subscriptionControl {
 	return s.control
 }
 
-func (s *subscriptionState[T]) signal() {
+func (s *subscriptionState[F]) signal() {
 	select {
 	case s.wake <- struct{}{}:
 	default:
 	}
 }
 
-func (s *subscriptionState[T]) cancel() {
+func (s *subscriptionState[F]) cancel() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -136,13 +136,13 @@ func (s *subscriptionState[T]) cancel() {
 	s.signal()
 }
 
-func (s *subscriptionState[T]) err() error {
+func (s *subscriptionState[F]) err() error {
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()
 	return s.failure
 }
 
-func (s *subscriptionState[T]) clearError() {
+func (s *subscriptionState[F]) clearError() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -153,7 +153,7 @@ func (s *subscriptionState[T]) clearError() {
 	s.signal()
 }
 
-func (s *subscriptionState[T]) run() {
+func (s *subscriptionState[F]) run() {
 	defer func() {
 		s.callback = nil
 		s.filter = nil
@@ -192,10 +192,10 @@ func (s *subscriptionState[T]) run() {
 		default:
 			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
 		}
-		message := entry.fact
+		fact := entry.fact
 
 		if s.filter != nil {
-			if !s.filter(message) {
+			if !s.filter(fact) {
 				continue
 			}
 			h.mu.Lock()
@@ -206,7 +206,7 @@ func (s *subscriptionState[T]) run() {
 			}
 		}
 
-		if err := s.callback(message); err != nil {
+		if err := s.callback(fact); err != nil {
 			if s.onError != nil {
 				switch result := s.onError(err); result {
 				case ContinueSubscription:

@@ -16,16 +16,16 @@ import (
 // not reference indexes, so there is nothing to cancel; dropping every pointer
 // lets the derived view be reclaimed. Retaining a pointer retains the board's
 // history for that type.
-type Index[T any, K comparable] struct {
+type Index[F any, K comparable] struct {
 	mu        sync.Mutex
-	history   *history[T]
-	keyFn     func(T) K
+	history   *history[F]
+	keyFn     func(F) K
 	itemIndex int
-	entries   map[K][]T
+	entries   map[K][]F
 }
 
 // CreateIndex creates an independent index of the retained facts of the exact
-// type argument T, keyed by keyFn. Creation does not call keyFn, add history,
+// type argument F, keyed by keyFn. Creation does not call keyFn, add history,
 // or start a worker. Each call creates a separate derived view with its own
 // memory, so create an index once and reuse it for repeated lookups; a single
 // lookup through a throwaway index is better served by Query.
@@ -37,14 +37,14 @@ type Index[T any, K comparable] struct {
 // match a lookup. keyFn receives nil and zero-value facts like any other fact.
 //
 // A nil keyFn or invalid board panics synchronously.
-func (b *Blackboard) CreateIndex[T any, K comparable](keyFn func(T) K) *Index[T, K] {
+func (b *Blackboard) CreateIndex[F any, K comparable](keyFn func(F) K) *Index[F, K] {
 	if keyFn == nil {
 		panic("blackboard: nil index key function")
 	}
-	return &Index[T, K]{
-		history: b.history[T](),
+	return &Index[F, K]{
+		history: b.history[F](),
 		keyFn:   keyFn,
-		entries: make(map[K][]T),
+		entries: make(map[K][]F),
 	}
 }
 
@@ -68,7 +68,7 @@ func (b *Blackboard) CreateIndex[T any, K comparable](keyFn func(T) K) *Index[T,
 // call Lookup or GetByKey on the same index. Key function panics propagate; the
 // index remains consistent and a later call retries the failed fact.
 // A nil or zero-value index panics synchronously.
-func (i *Index[T, K]) Lookup(key K) []T {
+func (i *Index[F, K]) Lookup(key K) []F {
 	i.validate()
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -78,9 +78,9 @@ func (i *Index[T, K]) Lookup(key K) []T {
 
 // GetByKey returns the fact matching key and true when exactly one retained fact
 // in its snapshot matches. When no fact or more than one fact matches,
-// including repeated identical posts, it returns the zero value of T and false;
+// including repeated identical posts, it returns the zero value of F and false;
 // use Lookup to distinguish those cases. GetByKey otherwise behaves as Lookup.
-func (i *Index[T, K]) GetByKey(key K) (T, bool) {
+func (i *Index[F, K]) GetByKey(key K) (F, bool) {
 	i.validate()
 	i.mu.Lock()
 	defer i.mu.Unlock()
@@ -88,11 +88,11 @@ func (i *Index[T, K]) GetByKey(key K) (T, bool) {
 	if matches := i.entries[key]; len(matches) == 1 {
 		return matches[0], true
 	}
-	var zero T
+	var zero F
 	return zero, false
 }
 
-func (i *Index[T, K]) validate() {
+func (i *Index[F, K]) validate() {
 	if i == nil {
 		panic("blackboard: nil Index")
 	}
@@ -104,7 +104,7 @@ func (i *Index[T, K]) validate() {
 // catchUp requires the index mutex. It copies the unindexed suffix under the
 // history lock, then extracts keys outside it, advancing the cursor after each
 // successful insertion so a panic leaves every earlier fact indexed exactly once.
-func (i *Index[T, K]) catchUp() {
+func (i *Index[F, K]) catchUp() {
 	h := i.history
 	h.mu.Lock()
 	pending := slices.Clone(h.items[i.itemIndex:])

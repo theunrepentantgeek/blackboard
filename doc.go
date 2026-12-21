@@ -17,8 +17,8 @@
 // of that data and any predicate state shared between concurrent queries.
 // A nil predicate or invalid board panics synchronously; predicate panics propagate.
 //
-// CreateIndex[T, K] returns an optional *Index[T, K]: a keyed view of the
-// retained facts of exact type T, for repeated lookups by identity. Lookup
+// CreateIndex[F, K] returns an optional *Index[F, K]: a keyed view of the
+// retained facts of exact type F, for repeated lookups by identity. Lookup
 // returns every fact with a key, in append order with duplicates preserved;
 // GetByKey returns a fact only when exactly one matches. Each CreateIndex call
 // builds an independent view, so create an index once and share its pointer;
@@ -43,7 +43,7 @@
 // independent slice storage but share referenced data with posted values.
 // A nil key function, invalid board, or nil or zero-value index panics synchronously.
 //
-// Open[T] registers an independently owned Source[T] for that exact type on the
+// Open[F] registers an independently owned Source[F] for that exact type on the
 // board. Source.Post returns nil when a fact is accepted. Source.Close closes
 // that source idempotently, recording one ordered completion boundary only when
 // the last source closes, even for an empty lifetime. Copies share one source
@@ -70,7 +70,7 @@
 // rejected entries only for that participant; retained knowledge is unchanged.
 //
 // Subscribe accepts zero or more functional options: WithFilter adds a typed
-// predicate, WhenComplete adds boundary notifications, OnError adds a message
+// predicate, WhenComplete adds boundary notifications, OnError adds a fact
 // callback error handler, and AfterCancelation adds a shutdown notification.
 // Options are applied to a fresh configuration before initializing the
 // subscription. The last option of each kind wins. Nil callbacks, predicates,
@@ -80,8 +80,9 @@
 //
 // At each retained boundary, a subscription invokes its optional WhenComplete
 // callback once and then continues processing. Late subscriptions replay every
-// historical boundary in order, even after sources reopen. Filtering counts as
-// consuming facts but never receives or suppresses boundaries. Consecutive empty
+// historical boundary in order, even after sources reopen. Before notification,
+// the subscription processes all earlier facts, including those its filter rejects;
+// filters never receive or suppress boundaries. Consecutive empty
 // source lifetimes each notify; an empty writable tail, catching up, and an
 // initial absence of sources never imply completion.
 // Completion callbacks run on their subscription's worker outside library locks
@@ -96,38 +97,38 @@
 //
 // Only Cancel terminates a subscription. Owners must cancel even after boundary
 // notifications, then release board and handle references. WhenComplete does not
-// establish a no-more-messages guarantee: do not permanently close a reused output
+// establish a no-more-facts guarantee: do not permanently close a reused output
 // channel from it. Use repeat-safe notifications instead.
 // Cancellation creates no boundary and suppresses a completion callback
 // that has not been admitted.
 // Cancel does not wait for an active callback or error handler. Callback
 // admission is synchronized with cancellation: an already admitted callback can
-// finish, even if scheduling delays entry into user code. No later message or
+// finish, even if scheduling delays entry into user code. No later fact or
 // completion callback is admitted. User code must return for its worker to exit.
 // Subscription control methods are safe concurrently and from callbacks.
 //
 // AfterCancelation runs once on normal cancellation shutdown after any
-// admitted filter, message callback, completion callback, and resulting error
+// admitted filter, fact callback, completion callback, and resulting error
 // handling have finished. It runs on the worker outside library locks and can
 // safely release resources used only by that subscription. Cancel does not
 // wait for the notification, which can run before an external Cancel returns.
 // A subscription callback must return rather than wait for its own notification.
 //
-// A message callback error pauses only its subscription by default. If configured,
+// A fact callback error pauses only its subscription by default. If configured,
 // OnError runs once per failure, outside library locks, even if cancellation has
-// already occurred. Later filters, messages, and completion notifications wait
+// already occurred. Later filters, facts, and completion notifications wait
 // for the handler to return. PauseSubscription stores the error and pauses
 // processing; ContinueSubscription handles it without storing it. Error cannot
 // see a pending failure while the handler runs, and ClearError cannot clear it.
 //
-// The failed fact is consumed without retry in either case. For a stored error,
-// call ClearError to resume in order without requiring another post or collapsing
-// pending boundaries. Cancellation preserves unhandled errors, including errors
-// stored after cancellation, and makes ClearError a no-op. Neither error result
-// can restart a canceled subscription.
+// In either case, the subscription moves past the failed fact without retrying it.
+// For a stored error, call ClearError to resume in order without requiring another
+// post or collapsing pending boundaries. Cancellation preserves unhandled errors,
+// including errors stored after cancellation, and makes ClearError a no-op.
+// Neither error result can restart a canceled subscription.
 //
 // Completion callbacks have no error result. Invalid error handler results
-// panic on the worker. Panics from message callbacks, predicates, completion
+// panic on the worker. Panics from fact callbacks, predicates, completion
 // callbacks, or error handlers are not recovered or converted into subscription
 // errors; normal Go panic behavior applies.
 package blackboard

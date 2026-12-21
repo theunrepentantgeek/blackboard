@@ -98,7 +98,7 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 			if os.Getenv(childCase) == name {
 				synctest.Test(t, func(t *testing.T) {
 					b := NewBlackBoard()
-					sub := b.Subscribe(func(int) error { return errors.New("message callback failed") },
+					sub := b.Subscribe(func(int) error { return errors.New("fact callback failed") },
 						OnError(tc.handler))
 					defer sub.Cancel()
 					NewWithT(t).Expect(b.Post(1)).To(Succeed())
@@ -236,7 +236,7 @@ func TestCancellationStillLetsErrorHandlerDecide(t *testing.T) {
 					g := NewWithT(t)
 					b := NewBlackBoard()
 					source := b.Open[int]()
-					failure := errors.New("admitted message failed")
+					failure := errors.New("admitted fact failed")
 					ready, canceled := make(chan struct{}), make(chan struct{})
 					callbackRelease, handlerRelease := make(chan struct{}), make(chan struct{})
 					finishCallback := sync.OnceFunc(func() { close(callbackRelease) })
