@@ -13,9 +13,11 @@ func ExampleBlackboard_Query() {
 	for _, value := range []int{3, 2, 3, 4} {
 		if err := board.Post(value); err != nil {
 			fmt.Println(err)
+
 			return
 		}
 	}
+
 	odd := board.Query(func(value int) bool { return value%2 != 0 })
 	fmt.Println(odd)
 
@@ -36,6 +38,7 @@ func ExampleBlackboard_CreateIndex() {
 	} {
 		if err := board.Post(clue); err != nil {
 			fmt.Println(err)
+
 			return
 		}
 	}
@@ -44,6 +47,7 @@ func ExampleBlackboard_CreateIndex() {
 	if clue, ok := byID.GetByKey("fingerprint"); ok {
 		fmt.Println(clue.Description)
 	}
+
 	_, ok := byID.GetByKey("footprint")
 	fmt.Println(ok, len(byID.Lookup("footprint")))
 
@@ -62,16 +66,21 @@ func ExampleBlackboard_Subscribe() {
 		}
 
 		ready, processed := make(chan struct{}), make(chan struct{})
+
 		var participant blackboard.Subscription
+
 		participant = investigation.Subscribe(func(clue Clue) error {
 			<-ready
 			fmt.Println(clue.Description)
 			participant.Cancel()
 			close(processed)
+
 			return nil
 		})
+
 		close(ready)
 		<-processed
+
 		return nil
 	}
 	if err := run(); err != nil {
@@ -87,19 +96,25 @@ func ExampleBlackboard_Subscribe_filter() {
 		if err := investigation.Post(1); err != nil {
 			return fmt.Errorf("post 1: %w", err)
 		}
+
 		if err := investigation.Post(2); err != nil {
 			return fmt.Errorf("post 2: %w", err)
 		}
+
 		processed := make(chan struct{})
+
 		participant := investigation.Subscribe(func(value int) error {
 			fmt.Println(value)
 			close(processed)
+
 			return nil
 		}, blackboard.WithFilter(func(value int) bool {
 			return value%2 == 0
 		}))
 		defer participant.Cancel()
+
 		<-processed
+
 		return nil
 	}
 	if err := run(); err != nil {
@@ -110,38 +125,39 @@ func ExampleBlackboard_Subscribe_filter() {
 }
 
 func ExampleSubscription_ClearError() {
-	run := func() error {
-		investigation := blackboard.NewBlackBoard()
-		if err := investigation.Post(1); err != nil {
-			return fmt.Errorf("post 1: %w", err)
-		}
-		if err := investigation.Post(2); err != nil {
-			return fmt.Errorf("post 2: %w", err)
-		}
-		processed := make(chan struct{})
-		participant := investigation.Subscribe(func(value int) error {
-			if value == 1 {
-				return errors.New("cannot process 1")
-			}
-			fmt.Println("processed", value)
-			close(processed)
-			return nil
-		})
-		defer participant.Cancel()
+	investigation := blackboard.NewBlackBoard()
+	for _, value := range []int{1, 2} {
+		if err := investigation.Post(value); err != nil {
+			fmt.Printf("post %d: %v\n", value, err)
 
-		ticker := time.NewTicker(time.Millisecond)
-		defer ticker.Stop()
-		for participant.Error() == nil {
-			<-ticker.C
+			return
 		}
-		fmt.Println(participant.Error())
-		participant.ClearError()
-		<-processed
+	}
+
+	processed := make(chan struct{})
+
+	participant := investigation.Subscribe(func(value int) error {
+		if value == 1 {
+			return errors.New("cannot process 1")
+		}
+
+		fmt.Println("processed", value)
+		close(processed)
+
 		return nil
+	})
+	defer participant.Cancel()
+
+	ticker := time.NewTicker(time.Millisecond)
+	defer ticker.Stop()
+
+	for participant.Error() == nil {
+		<-ticker.C
 	}
-	if err := run(); err != nil {
-		fmt.Println(err)
-	}
+
+	fmt.Println(participant.Error())
+	participant.ClearError()
+	<-processed
 
 	// Output:
 	// cannot process 1
@@ -149,37 +165,43 @@ func ExampleSubscription_ClearError() {
 }
 
 func ExampleOnError() {
-	run := func() error {
-		board := blackboard.NewBlackBoard()
-		source, err := board.Open[int]("numbers")
-		if err != nil {
-			return err
-		}
-		defer source.Close()
-		for _, value := range []int{1, 2} {
-			if err := source.Post(value); err != nil {
-				return err
-			}
-		}
-		done := make(chan struct{})
-		participant := board.Subscribe(func(value int) error {
-			if value == 1 {
-				return errors.New("cannot process 1")
-			}
-			fmt.Println("processed", value)
-			return nil
-		}, blackboard.OnError(func(err error) blackboard.ErrorResult {
-			fmt.Println("skipped:", err)
-			return blackboard.ContinueSubscription
-		}), blackboard.WhenComplete(func(_ string) { done <- struct{}{} }))
-		defer participant.Cancel()
-		source.Close()
-		<-done
-		return nil
-	}
-	if err := run(); err != nil {
+	board := blackboard.NewBlackBoard()
+
+	source, err := board.Open[int]("numbers")
+	if err != nil {
 		fmt.Println(err)
+
+		return
 	}
+	defer source.Close()
+
+	for _, value := range []int{1, 2} {
+		if postErr := source.Post(value); postErr != nil {
+			fmt.Println(postErr)
+
+			return
+		}
+	}
+
+	done := make(chan struct{})
+
+	participant := board.Subscribe(func(value int) error {
+		if value == 1 {
+			return errors.New("cannot process 1")
+		}
+
+		fmt.Println("processed", value)
+
+		return nil
+	}, blackboard.OnError(func(err error) blackboard.ErrorResult {
+		fmt.Println("skipped:", err)
+
+		return blackboard.ContinueSubscription
+	}), blackboard.WhenComplete(func(_ string) { done <- struct{}{} }))
+	defer participant.Cancel()
+
+	source.Close()
+	<-done
 
 	// Output:
 	// skipped: cannot process 1
@@ -190,17 +212,20 @@ func ExampleAfterCancelation() {
 	board := blackboard.NewBlackBoard()
 	if err := board.Post(21); err != nil {
 		fmt.Println(err)
+
 		return
 	}
 
 	results := make(chan int)
 	participant := board.Subscribe(func(value int) error {
 		results <- value * 2
+
 		return nil
 	}, blackboard.AfterCancelation(func() { close(results) }))
 
 	fmt.Println(<-results)
 	participant.Cancel()
+
 	_, open := <-results
 	fmt.Println("output closed:", !open)
 
@@ -210,51 +235,66 @@ func ExampleAfterCancelation() {
 }
 
 func ExampleBlackboard_Open() {
-	run := func() error {
-		investigation := blackboard.NewBlackBoard()
-		boundaries := make(chan string, 1)
-		participant := investigation.Subscribe(func(value int) error {
-			fmt.Println(value * 2)
-			return nil
-		}, blackboard.WhenComplete(func(name string) { boundaries <- name }))
-		defer participant.Cancel()
+	investigation := blackboard.NewBlackBoard()
+	boundaries := make(chan string, 1)
 
-		first, err := investigation.Open[int]("first")
-		if err != nil {
-			return err
-		}
-		second, err := investigation.Open[int]("second")
-		if err != nil {
-			return err
-		}
-		defer first.Close()
-		defer second.Close()
-		if err := first.Post(1); err != nil {
-			return err
-		}
-		first.Close()
-		fmt.Println("boundary:", <-boundaries)
-		if err := second.Post(2); err != nil {
-			return err
-		}
-		second.Close()
-		fmt.Println("boundary:", <-boundaries)
+	participant := investigation.Subscribe(func(value int) error {
+		fmt.Println(value * 2)
 
-		fresh, err := investigation.Open[int]("fresh")
-		if err != nil {
-			return err
-		}
-		defer fresh.Close()
-		if err := fresh.Post(3); err != nil {
-			return err
-		}
-		fresh.Close()
-		fmt.Println("boundary:", <-boundaries)
 		return nil
-	}
-	if err := run(); err != nil {
+	}, blackboard.WhenComplete(func(name string) { boundaries <- name }))
+	defer participant.Cancel()
+
+	first, err := investigation.Open[int]("first")
+	if err != nil {
 		fmt.Println(err)
+
+		return
 	}
+	defer first.Close()
+
+	second, err := investigation.Open[int]("second")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+	defer second.Close()
+
+	if postErr := first.Post(1); postErr != nil {
+		fmt.Println(postErr)
+
+		return
+	}
+
+	first.Close()
+	fmt.Println("boundary:", <-boundaries)
+
+	if postErr := second.Post(2); postErr != nil {
+		fmt.Println(postErr)
+
+		return
+	}
+
+	second.Close()
+	fmt.Println("boundary:", <-boundaries)
+
+	fresh, err := investigation.Open[int]("fresh")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+	defer fresh.Close()
+
+	if postErr := fresh.Post(3); postErr != nil {
+		fmt.Println(postErr)
+
+		return
+	}
+
+	fresh.Close()
+	fmt.Println("boundary:", <-boundaries)
 
 	// Output:
 	// 2
@@ -266,42 +306,54 @@ func ExampleBlackboard_Open() {
 }
 
 func ExampleWhenAllSourcesComplete() {
-	run := func() error {
-		board := blackboard.NewBlackBoard()
-		source, err := board.Open[int]("static")
-		if err != nil {
-			return err
-		}
-		done, laterFact := make(chan struct{}), make(chan struct{})
-		sub := board.Subscribe(func(value int) error {
-			fmt.Println(value)
-			if value == 2 {
-				close(laterFact)
-			}
-			return nil
-		}, blackboard.WhenAllSourcesComplete(func() { close(done) }, "static"))
-		defer sub.Cancel()
-		if err := source.Post(1); err != nil {
-			return err
-		}
-		source.Close()
-		<-done
-		fmt.Println("static complete")
+	board := blackboard.NewBlackBoard()
 
-		later, err := board.Open[int]("dynamic")
-		if err != nil {
-			return err
-		}
-		defer later.Close()
-		if err := later.Post(2); err != nil {
-			return err
-		}
-		<-laterFact
-		return nil
-	}
-	if err := run(); err != nil {
+	source, err := board.Open[int]("static")
+	if err != nil {
 		fmt.Println(err)
+
+		return
 	}
+	defer source.Close()
+
+	done, laterFact := make(chan struct{}), make(chan struct{})
+
+	sub := board.Subscribe(func(value int) error {
+		fmt.Println(value)
+
+		if value == 2 {
+			close(laterFact)
+		}
+
+		return nil
+	}, blackboard.WhenAllSourcesComplete(func() { close(done) }, "static"))
+	defer sub.Cancel()
+
+	if postErr := source.Post(1); postErr != nil {
+		fmt.Println(postErr)
+
+		return
+	}
+
+	source.Close()
+	<-done
+	fmt.Println("static complete")
+
+	later, err := board.Open[int]("dynamic")
+	if err != nil {
+		fmt.Println(err)
+
+		return
+	}
+	defer later.Close()
+
+	if postErr := later.Post(2); postErr != nil {
+		fmt.Println(postErr)
+
+		return
+	}
+
+	<-laterFact
 
 	// Output:
 	// 1

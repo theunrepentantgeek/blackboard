@@ -41,6 +41,7 @@ func (b *Blackboard) CreateIndex[F any, K comparable](keyFn func(F) K) *Index[F,
 	if keyFn == nil {
 		panic("blackboard: nil index key function")
 	}
+
 	return &Index[F, K]{
 		history: b.history[F](),
 		keyFn:   keyFn,
@@ -72,7 +73,9 @@ func (i *Index[F, K]) Lookup(key K) []F {
 	i.validate()
 	i.mu.Lock()
 	defer i.mu.Unlock()
+
 	i.catchUp()
+
 	return slices.Clone(i.entries[key])
 }
 
@@ -84,11 +87,15 @@ func (i *Index[F, K]) GetByKey(key K) (F, bool) {
 	i.validate()
 	i.mu.Lock()
 	defer i.mu.Unlock()
+
 	i.catchUp()
+
 	if matches := i.entries[key]; len(matches) == 1 {
 		return matches[0], true
 	}
+
 	var zero F
+
 	return zero, false
 }
 
@@ -96,6 +103,7 @@ func (i *Index[F, K]) validate() {
 	if i == nil {
 		panic("blackboard: nil Index")
 	}
+
 	if i.history == nil {
 		panic("blackboard: use Blackboard.CreateIndex to construct an Index")
 	}
@@ -119,6 +127,7 @@ func (i *Index[F, K]) catchUp() {
 		default:
 			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
 		}
+
 		i.itemIndex++
 	}
 }

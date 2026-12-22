@@ -1,0 +1,79 @@
+version: "3"
+
+env:
+  GOLANGCI_LINT_CACHE: "{{.ROOT_DIR}}/.golangci-lint-cache"
+
+tasks:
+  test:
+    desc: Run all unit tests
+    cmds:
+      - mkdir -p out
+      - gotestsum --format pkgname-and-test-fails --format-icons default --junitfile out/junit.xml -- ./... -count=1
+
+  lint:check:
+    desc: Check for lint issues without modifying files
+    cmds:
+      - golangci-lint-custom run
+
+  lint:fix:
+    desc: Apply supported lint fixes and fail if issues remain
+    cmds:
+      - golangci-lint-custom run --fix
+
+  vet:
+    desc: Run Go vet
+    cmds:
+      - go vet ./...
+
+  fmt:check:
+    desc: Check Go formatting
+    cmds:
+      - |
+        files=$(gofumpt -l .)
+        if [ -n "$files" ]; then
+          printf 'Needs formatting:\n%s\n' "$files" >&2
+          exit 1
+        fi
+
+  fmt:fix:
+    desc: Format all Go files and check for remaining violations
+    cmds:
+      - gofumpt -w .
+      - task: fmt:check
+
+  gofix:check:
+    desc: Check for Go modernization changes without modifying files
+    cmds:
+      - go fix -diff ./...
+
+  gofix:fix:
+    desc: Apply Go modernization and check for remaining changes
+    cmds:
+      - go fix ./...
+      - task: gofix:check
+
+  verify:
+    desc: Run all read-only checks and unit tests
+    deps:
+      - lint:check
+      - fmt:check
+      - vet
+      - test
+
+  tidy:
+    desc: Apply modernization, lint fixes, and formatting in order
+    cmds:
+      - task: gofix:fix
+      - task: lint:fix
+      - task: fmt:fix
+
+  default:
+    desc: List documented tasks
+    cmds:
+      - task --list
+    silent: true
+
+  ci:
+    desc: Run read-only verification and unit tests once
+    cmds:
+      - task: verify

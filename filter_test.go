@@ -8,28 +8,36 @@ import (
 )
 
 func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		b.Post(1)
-		b.Post(2)
-		b.Post(3)
+		g.Expect(b.Post(1)).To(Succeed())
+		g.Expect(b.Post(2)).To(Succeed())
+		g.Expect(b.Post(3)).To(Succeed())
+
 		var examined, accepted []int
+
 		sub := b.Subscribe(func(value int) error {
 			accepted = append(accepted, value)
+
 			return nil
 		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
+
 			return value%2 == 0
 		}))
 		defer sub.Cancel()
+
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1, 2, 3}))
 		g.Expect(accepted).To(Equal([]int{2}))
-		b.Post(4)
-		b.Post(5)
+		g.Expect(b.Post(4)).To(Succeed())
+		g.Expect(b.Post(5)).To(Succeed())
+
 		peer, all := capture[int](b)
 		defer peer.Cancel()
+
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1, 2, 3, 4, 5}))
 		g.Expect(accepted).To(Equal([]int{2, 4}))
@@ -38,6 +46,7 @@ func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 }
 
 func TestFilterAndCallbackAreSerial(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewGomega(func(message string, _ ...int) {
 			t.Helper()
@@ -46,13 +55,16 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 		b := NewBlackBoard()
 		filterEntered, releaseFilter := make(chan struct{}), make(chan struct{})
 		callbackEntered, releaseCallback := make(chan struct{}), make(chan struct{})
+
 		var examined, got []int
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				close(callbackEntered)
 				<-releaseCallback
 			}
+
 			return nil
 		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
@@ -60,12 +72,14 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 				close(filterEntered)
 				<-releaseFilter
 			}
+
 			return true
 		}))
 		defer sub.Cancel()
-		b.Post(1)
+
+		g.Expect(b.Post(1)).To(Succeed())
 		<-filterEntered
-		b.Post(2)
+		g.Expect(b.Post(2)).To(Succeed())
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1}))
 		g.Expect(got).To(BeEmpty())
@@ -82,46 +96,63 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 }
 
 func TestFilterCanPostReentrantly(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		var got []int
+
+		var (
+			got     []int
+			postErr error
+		)
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
+
 			return nil
 		}, WithFilter(func(value int) bool {
 			if value == 1 {
-				b.Post(2)
+				postErr = b.Post(2)
 			}
+
 			return value == 2
 		}))
 		defer sub.Cancel()
-		b.Post(1)
+
+		g.Expect(b.Post(1)).To(Succeed())
 		synctest.Wait()
+		g.Expect(postErr).To(Succeed())
 		g.Expect(got).To(Equal([]int{2}))
 	})
 }
 
 func TestCancelWhileFilterIsActive(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
+
 		var got []int
+
 		notifications := 0
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
+
 			return nil
 		}, WithFilter(func(int) bool {
 			close(entered)
 			<-release
+
 			return true
 		}), AfterCancelation(func() { notifications++ }))
-		b.Post(1)
+		g.Expect(b.Post(1)).To(Succeed())
 		<-entered
 		sub.Cancel()
 		synctest.Wait()
+
 		beforeRelease := notifications
+
 		close(release)
 		synctest.Wait()
 		g.Expect(beforeRelease).To(BeZero())
