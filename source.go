@@ -79,7 +79,8 @@ func (s Source[F]) Close() {
 		return
 	}
 	state.closed = true
-	h.append(item[F]{kind: itemKindCompletion, sourceName: state.name})
+	completion := item[F]{kind: itemKindCompletion, sourceName: state.name}
+	h.append(completion)
 }
 
 func (s Source[F]) validState() *sourceState[F] {

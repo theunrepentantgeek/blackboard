@@ -10,7 +10,7 @@
 ## 2. Completion subscriptions
 
 - [x] 2.1 Deliver the source name to `WhenComplete` for every boundary; verify ordered live and historical delivery, filtering, pauses, cancellation, and independently progressing subscriptions with focused completion tests.
-- [x] 2.2 Implement `WhenSourcesComplete` as a replaceable completion option with per-subscription state; verify subset completion, other sources, historical and mixed replay, duplicate/missing names, invalid inputs, and reused or overridden options with focused tests.
+- [x] 2.2 Implement `WhenAllSourcesComplete` as a replaceable completion option with per-subscription state; verify subset completion, other sources, historical and mixed replay, duplicate/missing names, invalid inputs, and reused or overridden options with focused tests.
 - [x] 2.3 Update subscription documentation and examples for named completions and subset milestones; verify examples compile and make clear that all facts remain eligible and later sources can post.
 
 ## 3. Integration

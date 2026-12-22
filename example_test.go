@@ -265,7 +265,7 @@ func ExampleBlackboard_Open() {
 	// boundary: fresh
 }
 
-func ExampleWhenSourcesComplete() {
+func ExampleWhenAllSourcesComplete() {
 	run := func() error {
 		board := blackboard.NewBlackBoard()
 		source, err := board.Open[int]("static")
@@ -279,7 +279,7 @@ func ExampleWhenSourcesComplete() {
 				close(laterFact)
 			}
 			return nil
-		}, blackboard.WhenSourcesComplete(func() { close(done) }, "static"))
+		}, blackboard.WhenAllSourcesComplete(func() { close(done) }, "static"))
 		defer sub.Cancel()
 		if err := source.Post(1); err != nil {
 			return err

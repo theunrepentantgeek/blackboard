@@ -4,7 +4,7 @@
 
 ### Requirement: Consumer-selected source completion milestones
 
-The package SHALL expose `WhenSourcesComplete(callback func(), names ...string) SubscriptionOption`. A subscription using it SHALL invoke the callback once after it processes the completion boundary for every distinct requested name, whether historical or live. Names identify a subset, not an exhaustive roster, and the callback SHALL NOT terminate the subscription or prevent future facts and sources.
+The package SHALL expose `WhenAllSourcesComplete(callback func(), names ...string) SubscriptionOption`. A subscription using it SHALL invoke the callback once after it processes the completion boundary for every distinct requested name, whether historical or live. Names identify a subset, not an exhaustive roster, and the callback SHALL NOT terminate the subscription or prevent future facts and sources.
 
 #### Scenario: An expected subset completes
 
@@ -46,19 +46,19 @@ The package SHALL expose `WhenSourcesComplete(callback func(), names ...string) 
 
 #### Scenario: An option is reused
 
-- **WHEN** the same `WhenSourcesComplete` option is applied to two subscriptions
+- **WHEN** the same `WhenAllSourcesComplete` option is applied to two subscriptions
 - **THEN** each subscription tracks its expected completions independently and can invoke its callback once
 
 #### Scenario: Invalid milestone configuration
 
-- **WHEN** `WhenSourcesComplete` is supplied a nil callback, no names, or an empty name
+- **WHEN** `WhenAllSourcesComplete` is supplied a nil callback, no names, or an empty name
 - **THEN** it panics synchronously without starting a subscription worker
 
 ## MODIFIED Requirements
 
 ### Requirement: Subscription behavior is configured with functional options
 
-The package SHALL retain `type SubscriptionOption func(*config)` with unexported `config`, `WithFilter[F any](predicate func(F) bool) SubscriptionOption`, and `WhenComplete(callback func(string)) SubscriptionOption`. `Subscribe` SHALL apply options in order to a fresh config. Filters SHALL evaluate facts once each; `WhenComplete` configures named notifications. `WhenSourcesComplete` is an alternative of the same kind. The last valid option of each kind SHALL win.
+The package SHALL retain `type SubscriptionOption func(*config)` with unexported `config`, `WithFilter[F any](predicate func(F) bool) SubscriptionOption`, and `WhenComplete(callback func(string)) SubscriptionOption`. `Subscribe` SHALL apply options in order to a fresh config. Filters SHALL evaluate facts once each; `WhenComplete` configures named notifications. `WhenAllSourcesComplete` is an alternative of the same kind. The last valid option of each kind SHALL win.
 
 #### Scenario: Filtering and completion options are combined
 

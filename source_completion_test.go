@@ -9,7 +9,7 @@ import (
 	. "github.com/onsi/gomega"
 )
 
-func TestWhenSourcesCompleteSubsetAndReplay(t *testing.T) {
+func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -23,7 +23,7 @@ func TestWhenSourcesCompleteSubsetAndReplay(t *testing.T) {
 
 		names := []string{"static", "dynamic", "static"}
 		var milestones atomic.Int32
-		option := WhenSourcesComplete(func() { milestones.Add(1) }, names...)
+		option := WhenAllSourcesComplete(func() { milestones.Add(1) }, names...)
 		names[0] = "changed"
 		var firstFacts, secondFacts []int
 		first := b.Subscribe(func(value int) error {
@@ -57,7 +57,7 @@ func TestWhenSourcesCompleteSubsetAndReplay(t *testing.T) {
 	})
 }
 
-func TestWhenSourcesCompleteWaitsForMissingName(t *testing.T) {
+func TestWhenAllSourcesCompleteWaitsForMissingName(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -65,7 +65,7 @@ func TestWhenSourcesCompleteWaitsForMissingName(t *testing.T) {
 		g.Expect(err).To(Succeed())
 		called := false
 		sub := b.Subscribe(func(int) error { return nil },
-			WhenSourcesComplete(func() { called = true }, "first", "missing"))
+			WhenAllSourcesComplete(func() { called = true }, "first", "missing"))
 		defer sub.Cancel()
 		first.Close()
 		synctest.Wait()
@@ -73,7 +73,7 @@ func TestWhenSourcesCompleteWaitsForMissingName(t *testing.T) {
 	})
 }
 
-func TestWhenSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
+func TestWhenAllSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -84,10 +84,10 @@ func TestWhenSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
 		fail := errors.New("paused")
 		called := 0
 		sub := b.Subscribe(func(int) error { return fail },
-			WhenSourcesComplete(func() { called++ }, "source"))
+			WhenAllSourcesComplete(func() { called++ }, "source"))
 		defer sub.Cancel()
 		canceled := b.Subscribe(func(int) error { return fail },
-			WhenSourcesComplete(func() { called++ }, "source"))
+			WhenAllSourcesComplete(func() { called++ }, "source"))
 		synctest.Wait()
 		g.Expect(sub.Error()).To(MatchError(fail))
 		g.Expect(called).To(BeZero())
@@ -98,11 +98,11 @@ func TestWhenSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
 	})
 }
 
-func TestWhenSourcesCompleteValidationAndReplacement(t *testing.T) {
+func TestWhenAllSourcesCompleteValidationAndReplacement(t *testing.T) {
 	g := NewWithT(t)
-	g.Expect(func() { WhenSourcesComplete(nil, "a") }).To(Panic())
-	g.Expect(func() { WhenSourcesComplete(func() {}) }).To(Panic())
-	g.Expect(func() { WhenSourcesComplete(func() {}, "") }).To(Panic())
+	g.Expect(func() { WhenAllSourcesComplete(nil, "a") }).To(Panic())
+	g.Expect(func() { WhenAllSourcesComplete(func() {}) }).To(Panic())
+	g.Expect(func() { WhenAllSourcesComplete(func() {}, "") }).To(Panic())
 
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
@@ -111,12 +111,12 @@ func TestWhenSourcesCompleteValidationAndReplacement(t *testing.T) {
 		g.Expect(err).To(Succeed())
 		var first, last atomic.Int32
 		sub := b.Subscribe(func(int) error { return nil },
-			WhenSourcesComplete(func() { first.Add(1) }, "a"),
+			WhenAllSourcesComplete(func() { first.Add(1) }, "a"),
 			WhenComplete(func(string) { last.Add(1) }))
 		defer sub.Cancel()
 		other := b.Subscribe(func(int) error { return nil },
 			WhenComplete(func(string) { first.Add(1) }),
-			WhenSourcesComplete(func() { last.Add(1) }, "a"))
+			WhenAllSourcesComplete(func() { last.Add(1) }, "a"))
 		defer other.Cancel()
 		source.Close()
 		synctest.Wait()

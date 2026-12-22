@@ -79,7 +79,7 @@ Subscriptions stay active across boundaries until explicitly canceled.
   retained history.
 - **Source-owned completion:** closing a named source records its boundary,
   including for empty lifetimes. `WhenComplete` observes each boundary without
-  terminating the subscription; `WhenSourcesComplete` waits for a chosen subset.
+  terminating the subscription; `WhenAllSourcesComplete` waits for a chosen subset.
 - **Error isolation:** callback errors pause only the affected subscription by
   default. `OnError` can handle them and continue.
 
@@ -99,7 +99,7 @@ Subscriptions stay active across boundaries until explicitly canceled.
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's fact type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact fact type. |
 | `blackboard.WhenComplete(callback)` | Receive the source name once per retained boundary after earlier facts and errors are processed. |
-| `blackboard.WhenSourcesComplete(callback, names...)` | Notify once when all selected names have completed; continue following history. |
+| `blackboard.WhenAllSourcesComplete(callback, names...)` | Notify once when all selected names have completed; continue following history. |
 | `blackboard.OnError(handler)` | Handle each fact callback error with `PauseSubscription` or `ContinueSubscription`. |
 | `blackboard.AfterCancelation(callback)` | Run once after a canceled subscription finishes admitted work and any resulting error handling. |
 | `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
@@ -172,10 +172,12 @@ filters, completion functions, error handlers, or options panic synchronously,
 as does registering a filter for a different exact type. Panics in user code are
 not recovered, and an unrecognized error handler result panics on the worker.
 
-`WhenSourcesComplete` waits for a selected subset of names, including completions
+`WhenAllSourcesComplete` waits for a selected subset of names, including completions
 replayed from history. It fires once, but subscriptions still receive all facts,
-and other sources can open or post afterward. A missing name leaves it waiting.
-It is an alternative to `WhenComplete`: the last completion option wins.
+and other sources can open or post afterward. A misspelled name or one no
+source will ever use is a programming error that leaves it waiting; sources
+can be registered after subscribing. It is an alternative to `WhenComplete`:
+the last completion option wins.
 
 An `OnError` handler runs once per failed fact callback, on the same worker
 outside library locks. A failure is not visible via `Error()` and cannot be

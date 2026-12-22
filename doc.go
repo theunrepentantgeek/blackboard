@@ -70,21 +70,23 @@
 //
 // Subscribe accepts zero or more functional options: WithFilter adds a typed
 // predicate, WhenComplete adds named boundary notifications,
-// WhenSourcesComplete waits for a selected subset, OnError adds a fact callback
+// WhenAllSourcesComplete waits for a selected subset, OnError adds a fact callback
 // error handler, and AfterCancelation adds a shutdown notification.
 // Options are applied to a fresh configuration before initializing the
 // subscription. The last option of each kind wins. Nil callbacks, predicates,
 // handlers, and options panic synchronously. A filter for the wrong exact type
 // also panics synchronously during registration, even when followed by a valid
-// replacement. WhenComplete and WhenSourcesComplete are alternative completion
+// replacement. WhenComplete and WhenAllSourcesComplete are alternative completion
 // options, so the last of either kind wins.
 //
 // At each retained boundary, a subscription invokes its optional WhenComplete
 // callback once with that source's name and then continues processing.
-// WhenSourcesComplete invokes its callback once when all selected names have
+// WhenAllSourcesComplete invokes its callback once when all selected names have
 // completed, including during replay. It does not restrict delivered facts or
-// prevent other sources from opening and posting. A missing name leaves it
-// waiting. Late subscriptions replay every historical boundary in order.
+// prevent other sources from opening and posting. A misspelled name or one
+// no source will ever use is a programming error that leaves it waiting;
+// sources can be registered after subscribing. Late subscriptions replay every
+// historical boundary in order.
 // Before notification,
 // the subscription processes all earlier facts, including those its filter rejects;
 // filters never receive or suppress boundaries. Consecutive empty

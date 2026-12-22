@@ -53,7 +53,7 @@ func WithFilter[F any](predicate func(F) bool) SubscriptionOption {
 // The subscription continues afterward until explicitly canceled: a boundary
 // does not permit permanent output closure. Cancellation suppresses notifications
 // unless already admitted.
-// A nil callback panics synchronously. WhenComplete and WhenSourcesComplete
+// A nil callback panics synchronously. WhenComplete and WhenAllSourcesComplete
 // are alternatives; the last completion option wins.
 func WhenComplete(callback func(string)) SubscriptionOption {
 	if callback == nil {
@@ -64,13 +64,15 @@ func WhenComplete(callback func(string)) SubscriptionOption {
 	}
 }
 
-// WhenSourcesComplete invokes callback once after all named sources have
+// WhenAllSourcesComplete invokes callback once after all named sources have
 // completed for this subscription. Other sources may still post or open, and
 // all facts remain eligible for delivery. The subscription remains active.
 // The names form a set and need not include every source for the type.
+// A misspelled name or one no source will ever use is a programming error:
+// the callback will never run. Sources can be registered after subscribing.
 // It panics synchronously for a nil callback, no names, or an empty name.
 // This and WhenComplete are alternatives; the last completion option wins.
-func WhenSourcesComplete(callback func(), names ...string) SubscriptionOption {
+func WhenAllSourcesComplete(callback func(), names ...string) SubscriptionOption {
 	if callback == nil {
 		panic("blackboard: nil source completion callback")
 	}

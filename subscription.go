@@ -35,7 +35,7 @@ type subscriptionState[F any] struct {
 // not require another post, and can begin before Subscribe returns.
 // Each retained completion boundary passes its source name to the optional
 // completion callback after earlier facts and errors are processed. A
-// WhenSourcesComplete option instead waits for its requested subset.
+// WhenAllSourcesComplete option instead waits for its requested subset.
 // Boundaries do not terminate the
 // subscription; its owner must call Cancel, including after completion callbacks.
 // Options configure filtering, completion, error handling, and cancellation
