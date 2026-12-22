@@ -17,40 +17,103 @@ func TestSourceLifetimes(t *testing.T) {
 		sub := b.Subscribe(func(value int) error {
 			events = append(events, value)
 			return nil
-		}, WhenComplete(func() { events = append(events, -1) }))
+		}, WhenComplete(func(_ string) { events = append(events, -1) }))
 		defer sub.Cancel()
 		g.Expect(b.Post(0)).To(Succeed())
-		first, second := b.Open[int](), b.Open[int]()
+		first, second := openTestSource[int](b), openTestSource[int](b)
 		err := b.Post(99)
 		g.Expect(err).To(MatchError(ErrSourcesOpen))
-		g.Expect(err).To(MatchError("blackboard: fact type has open sources"))
 		g.Expect(first.Post(1)).To(Succeed())
 		first.Close()
 		first.Close()
 		g.Expect(first.Post(99)).To(MatchError(ErrSourceClosed))
 		g.Expect(second.Post(2)).To(Succeed())
 		synctest.Wait()
-		g.Expect(events).To(Equal([]int{0, 1, 2}))
+		g.Expect(events).To(Equal([]int{0, 1, -1, 2}))
 		second.Close()
-		g.Expect(b.Post(3)).To(Succeed())
-		fresh := b.Open[int]()
+		g.Expect(b.Post(3)).To(MatchError(ErrSourcesOpen))
+		fresh := openTestSource[int](b)
 		first.Close()
 		g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
 		g.Expect(first.Post(99)).To(MatchError(ErrSourceClosed))
 		g.Expect(fresh.Post(4)).To(Succeed())
 		fresh.Close()
-		b.Open[int]().Close()
+		openTestSource[int](b).Close()
 		synctest.Wait()
-		g.Expect(events).To(Equal([]int{0, 1, 2, -1, 3, 4, -1, -1}))
-		g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{0, 1, 2, 3, 4}))
+		g.Expect(events).To(Equal([]int{0, 1, -1, 2, -1, 4, -1, -1}))
+		g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{0, 1, 2, 4}))
 	})
+}
+
+func TestDirectPostRemainsBlockedAfterSourceCloses(t *testing.T) {
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	g.Expect(b.Post(1)).To(Succeed())
+	source := openTestSource[int](b)
+	source.Close()
+	g.Expect(b.Post(2)).To(MatchError(ErrSourcesOpen))
+	g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1}))
+}
+
+func TestNamedSourceRegistration(t *testing.T) {
+	g := NewWithT(t)
+	b := NewBlackBoard()
+
+	_, err := b.Open[int]("")
+	g.Expect(err).To(MatchError(ErrSourceNameEmpty))
+	g.Expect(b.Post(1)).To(Succeed())
+	source, err := b.Open[int]("discovery")
+	g.Expect(err).To(Succeed())
+	_, err = b.Open[int]("discovery")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+	source.Close()
+	_, err = b.Open[int]("discovery")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+	other, err := b.Open[int]("analysis")
+	g.Expect(err).To(Succeed())
+	other.Close()
+
+	differentType, err := b.Open[string]("discovery")
+	g.Expect(err).To(Succeed())
+	differentType.Close()
+	differentBoard, err := NewBlackBoard().Open[int]("discovery")
+	g.Expect(err).To(Succeed())
+	differentBoard.Close()
+}
+
+func TestNamedSourceConcurrentRegistration(t *testing.T) {
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	const count = 32
+	results := make(chan error, count)
+	var work sync.WaitGroup
+	for range count {
+		work.Go(func() {
+			source, err := b.Open[int]("shared")
+			if err == nil {
+				source.Close()
+			}
+			results <- err
+		})
+	}
+	work.Wait()
+	close(results)
+	successes := 0
+	for err := range results {
+		if err == nil {
+			successes++
+		} else {
+			g.Expect(err).To(MatchError(ErrSourceNameInUse))
+		}
+	}
+	g.Expect(successes).To(Equal(1))
 }
 
 func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
 	g := NewWithT(t)
 	type clue string
 	b, other := NewBlackBoard(), NewBlackBoard()
-	source := b.Open[clue]()
+	source := openTestSource[clue](b)
 	defer source.Close()
 	g.Expect(b.Post(clue("rejected"))).To(MatchError(ErrSourcesOpen))
 	g.Expect(b.Post("ordinary")).To(Succeed())
@@ -63,12 +126,12 @@ func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
 func TestSourcePreservesNilAndZeroFacts(t *testing.T) {
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	values := b.Open[any]()
+	values := openTestSource[any](b)
 	g.Expect(values.Post(nil)).To(Succeed())
 	g.Expect(values.Post(0)).To(Succeed())
 	g.Expect(values.Post(nil)).To(Succeed())
 	values.Close()
-	pointers := b.Open[*int]()
+	pointers := openTestSource[*int](b)
 	g.Expect(pointers.Post(nil)).To(Succeed())
 	pointers.Close()
 	g.Expect(b.Query(func(any) bool { return true })).To(Equal([]any{nil, 0, nil}))
@@ -85,7 +148,7 @@ func TestSourceRejectsZeroHandles(t *testing.T) {
 func TestOpenRejectsInvalidBoards(t *testing.T) {
 	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
 		t.Run(name, func(t *testing.T) {
-			NewWithT(t).Expect(func() { b.Open[int]() }).To(Panic())
+			NewWithT(t).Expect(func() { openTestSource[int](b) }).To(Panic())
 		})
 	}
 }
@@ -94,11 +157,11 @@ func TestSourceCopiesCloseOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		source, peer := b.Open[int](), b.Open[int]()
+		source, peer := openTestSource[int](b), openTestSource[int](b)
 		copied := source
 		completions := 0
 		sub := b.Subscribe(func(int) error { return nil },
-			WhenComplete(func() { completions++ }))
+			WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
 		var work sync.WaitGroup
 		for range 20 {
@@ -106,12 +169,12 @@ func TestSourceCopiesCloseOnce(t *testing.T) {
 		}
 		work.Wait()
 		synctest.Wait()
-		g.Expect(completions).To(BeZero())
+		g.Expect(completions).To(Equal(1))
 		g.Expect(peer.Post(1)).To(Succeed())
 		g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
 		peer.Close()
 		synctest.Wait()
-		g.Expect(completions).To(Equal(1))
+		g.Expect(completions).To(Equal(2))
 	})
 }
 func TestSourceConcurrentCloses(t *testing.T) {
@@ -120,7 +183,7 @@ func TestSourceConcurrentCloses(t *testing.T) {
 		b := NewBlackBoard()
 		sources := make([]Source[int], 20)
 		for i := range sources {
-			sources[i] = b.Open[int]()
+			sources[i] = openTestSource[int](b)
 			g.Expect(sources[i].Post(i)).To(Succeed())
 		}
 		var got []int
@@ -128,7 +191,7 @@ func TestSourceConcurrentCloses(t *testing.T) {
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			return nil
-		}, WhenComplete(func() { completions++ }))
+		}, WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
 		start := make(chan struct{})
 		var work sync.WaitGroup
@@ -144,8 +207,8 @@ func TestSourceConcurrentCloses(t *testing.T) {
 		work.Wait()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
-		g.Expect(completions).To(Equal(1))
-		g.Expect(b.Post(20)).To(Succeed())
+		g.Expect(completions).To(Equal(20))
+		g.Expect(b.Post(20)).To(MatchError(ErrSourcesOpen))
 	})
 }
 
@@ -154,12 +217,12 @@ func TestSourcePostRacesOwnClose(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			g := NewWithT(t)
 			b := NewBlackBoard()
-			source := b.Open[int]()
+			source := openTestSource[int](b)
 			var events []int
 			sub := b.Subscribe(func(value int) error {
 				events = append(events, value)
 				return nil
-			}, WhenComplete(func() { events = append(events, -1) }))
+			}, WhenComplete(func(_ string) { events = append(events, -1) }))
 			defer sub.Cancel()
 			start := make(chan struct{})
 			var postError error
@@ -193,12 +256,12 @@ func TestSourceOpenRacesLastClose(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
-				old := b.Open[int]()
+				old := openTestSource[int](b)
 				var events []int
 				sub := b.Subscribe(func(value int) error {
 					events = append(events, value)
 					return nil
-				}, WhenComplete(func() { events = append(events, -1) }))
+				}, WhenComplete(func(_ string) { events = append(events, -1) }))
 				defer sub.Cancel()
 				start, opened, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var fresh Source[int]
@@ -208,7 +271,7 @@ func TestSourceOpenRacesLastClose(t *testing.T) {
 					if order == "close first" {
 						<-closed
 					}
-					fresh = b.Open[int]()
+					fresh = openTestSource[int](b)
 					close(opened)
 				})
 				work.Go(func() {
@@ -226,14 +289,7 @@ func TestSourceOpenRacesLastClose(t *testing.T) {
 				g.Expect(fresh.Post(1)).To(Succeed())
 				fresh.Close()
 				synctest.Wait()
-				switch order {
-				case "open first":
-					g.Expect(events).To(Equal([]int{1, -1}))
-				case "close first":
-					g.Expect(events).To(Equal([]int{-1, 1, -1}))
-				default:
-					g.Expect(events).To(Or(Equal([]int{1, -1}), Equal([]int{-1, 1, -1})))
-				}
+				g.Expect(events).To(Equal([]int{-1, 1, -1}))
 			})
 		})
 	}
@@ -249,7 +305,7 @@ func TestSourceRegistrationRacesDirectPost(t *testing.T) {
 				sub := b.Subscribe(func(value int) error {
 					events = append(events, value)
 					return nil
-				}, WhenComplete(func() { events = append(events, -1) }))
+				}, WhenComplete(func(_ string) { events = append(events, -1) }))
 				defer sub.Cancel()
 				start, posted, opened := make(chan struct{}), make(chan struct{}), make(chan struct{})
 				var source Source[int]
@@ -260,7 +316,7 @@ func TestSourceRegistrationRacesDirectPost(t *testing.T) {
 					if order == "post first" {
 						<-posted
 					}
-					source = b.Open[int]()
+					source = openTestSource[int](b)
 					close(opened)
 				})
 				work.Go(func() {
@@ -297,12 +353,12 @@ func TestSourceClosureRacesDirectPost(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			g := NewWithT(t)
 			b := NewBlackBoard()
-			source := b.Open[int]()
+			source := openTestSource[int](b)
 			var events []int
 			sub := b.Subscribe(func(value int) error {
 				events = append(events, value)
 				return nil
-			}, WhenComplete(func() { events = append(events, -1) }))
+			}, WhenComplete(func(_ string) { events = append(events, -1) }))
 			defer sub.Cancel()
 			start := make(chan struct{})
 			var postError error
@@ -318,12 +374,8 @@ func TestSourceClosureRacesDirectPost(t *testing.T) {
 			close(start)
 			work.Wait()
 			synctest.Wait()
-			if postError == nil {
-				g.Expect(events).To(Equal([]int{-1, 1}))
-			} else {
-				g.Expect(postError).To(MatchError(ErrSourcesOpen))
-				g.Expect(events).To(Equal([]int{-1}))
-			}
+			g.Expect(postError).To(MatchError(ErrSourcesOpen))
+			g.Expect(events).To(Equal([]int{-1}))
 		})
 	}
 }

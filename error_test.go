@@ -170,7 +170,7 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		source := b.Open[int]()
+		source := openTestSource[int](b)
 		ready, entered, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
 		releaseHandler := sync.OnceFunc(func() { close(release) })
 		defer releaseHandler()
@@ -195,7 +195,7 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 		}), WithFilter(func(value int) bool {
 			examined = append(examined, value)
 			return true
-		}), WhenComplete(func() { completions++ }))
+		}), WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
 		close(ready)
 		g.Expect(source.Post(1)).To(Succeed())
@@ -235,7 +235,7 @@ func TestCancellationStillLetsErrorHandlerDecide(t *testing.T) {
 				synctest.Test(t, func(t *testing.T) {
 					g := NewWithT(t)
 					b := NewBlackBoard()
-					source := b.Open[int]()
+					source := openTestSource[int](b)
 					failure := errors.New("admitted fact failed")
 					ready, canceled := make(chan struct{}), make(chan struct{})
 					callbackRelease, handlerRelease := make(chan struct{}), make(chan struct{})
@@ -270,7 +270,7 @@ func TestCancellationStillLetsErrorHandlerDecide(t *testing.T) {
 						}
 						<-handlerRelease
 						return decision
-					}), WhenComplete(func() { completions++ }), AfterCancelation(func() {
+					}), WhenComplete(func(_ string) { completions++ }), AfterCancelation(func() {
 						shutdown = append(shutdown, sub.Error())
 					}))
 					defer sub.Cancel()

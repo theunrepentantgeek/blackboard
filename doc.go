@@ -43,19 +43,18 @@
 // independent slice storage but share referenced data with posted values.
 // A nil key function, invalid board, or nil or zero-value index panics synchronously.
 //
-// Open[F] registers an independently owned Source[F] for that exact type on the
-// board. Source.Post returns nil when a fact is accepted. Source.Close closes
-// that source idempotently, recording one ordered completion boundary only when
-// the last source closes, even for an empty lifetime. Copies share one source
-// lifetime. Owners must close sources, usually with defer source.Close().
-// Register producers intended to share a boundary before starting their work so
-// their lifetimes overlap: a gap between registrations records a boundary.
-// Opening adds no history. Fresh sources can open after earlier ones close;
-// retained history and closed handles remain unchanged.
+// Open[F](name) registers an independently owned Source[F] for that exact type
+// on the board. Names must be non-empty and unique for the type and board for
+// its lifetime; invalid or reused names return errors. Opening adds no history.
+// Source.Post returns nil when a fact is accepted. Source.Close closes that
+// source idempotently, recording its named completion boundary even for an empty
+// lifetime or while other sources remain open. Copies share one source lifetime.
+// Owners must close sources, usually with defer source.Close(). Fresh names can
+// open after earlier sources close; retained history and closed handles remain.
 //
-// Direct board.Post returns ErrSourcesOpen while any source for its exact type
-// is open. With no sources open it appends normally, before the first lifetime or
-// after any boundary, without creating a boundary. Source.Post returns
+// Direct board.Post returns ErrSourcesOpen once any source for its exact type
+// has been registered, even after it closes. Before registration it appends
+// normally without creating a boundary. Source.Post returns
 // ErrSourceClosed after its source closes, even after another source opens.
 // Both errors match through errors.Is, and rejected posts append nothing.
 // Source registration, posting, and closure share one history synchronization
@@ -70,17 +69,23 @@
 // rejected entries only for that participant; retained knowledge is unchanged.
 //
 // Subscribe accepts zero or more functional options: WithFilter adds a typed
-// predicate, WhenComplete adds boundary notifications, OnError adds a fact
-// callback error handler, and AfterCancelation adds a shutdown notification.
+// predicate, WhenComplete adds named boundary notifications,
+// WhenSourcesComplete waits for a selected subset, OnError adds a fact callback
+// error handler, and AfterCancelation adds a shutdown notification.
 // Options are applied to a fresh configuration before initializing the
 // subscription. The last option of each kind wins. Nil callbacks, predicates,
 // handlers, and options panic synchronously. A filter for the wrong exact type
 // also panics synchronously during registration, even when followed by a valid
-// replacement.
+// replacement. WhenComplete and WhenSourcesComplete are alternative completion
+// options, so the last of either kind wins.
 //
 // At each retained boundary, a subscription invokes its optional WhenComplete
-// callback once and then continues processing. Late subscriptions replay every
-// historical boundary in order, even after sources reopen. Before notification,
+// callback once with that source's name and then continues processing.
+// WhenSourcesComplete invokes its callback once when all selected names have
+// completed, including during replay. It does not restrict delivered facts or
+// prevent other sources from opening and posting. A missing name leaves it
+// waiting. Late subscriptions replay every historical boundary in order.
+// Before notification,
 // the subscription processes all earlier facts, including those its filter rejects;
 // filters never receive or suppress boundaries. Consecutive empty
 // source lifetimes each notify; an empty writable tail, catching up, and an

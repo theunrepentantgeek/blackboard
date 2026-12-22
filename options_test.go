@@ -34,7 +34,7 @@ func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
 		},
 		"nil completion replaced": func(b *Blackboard) Subscription {
 			return b.Subscribe(func(int) error { return nil },
-				WhenComplete(nil), WhenComplete(func() {}))
+				WhenComplete(nil), WhenComplete(func(_ string) {}))
 		},
 	}
 	for name, register := range tests {
@@ -152,11 +152,11 @@ func TestWhenCompleteLastOptionWins(t *testing.T) {
 		b := NewBlackBoard()
 		first, last := 0, 0
 		sub := b.Subscribe(func(int) error { return nil },
-			WhenComplete(func() { first++ }),
-			WhenComplete(func() { last++ }))
+			WhenComplete(func(_ string) { first++ }),
+			WhenComplete(func(_ string) { last++ }))
 		defer sub.Cancel()
-		b.Open[int]().Close()
-		b.Open[int]().Close()
+		openTestSource[int](b).Close()
+		openTestSource[int](b).Close()
 		synctest.Wait()
 		g.Expect(first).To(BeZero())
 		g.Expect(last).To(Equal(2))
@@ -173,11 +173,11 @@ func TestAfterCancelationLastOptionWinsAndOnlyNotifiesOnCancel(t *testing.T) {
 		b := NewBlackBoard()
 		var events []string
 		sub := b.Subscribe(func(int) error { return nil },
-			WhenComplete(func() { events = append(events, "boundary") }),
+			WhenComplete(func(_ string) { events = append(events, "boundary") }),
 			AfterCancelation(func() { events = append(events, "replaced") }),
 			AfterCancelation(func() { events = append(events, "canceled") }))
 		defer sub.Cancel()
-		b.Open[int]().Close()
+		openTestSource[int](b).Close()
 		synctest.Wait()
 		g.Expect(events).To(Equal([]string{"boundary"}))
 		sub.Cancel()

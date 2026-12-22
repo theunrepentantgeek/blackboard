@@ -7,9 +7,9 @@ import (
 	"sync"
 )
 
-// ErrSourcesOpen is returned by direct board posting while sources for that
-// exact type are open. Post through an open source instead.
-var ErrSourcesOpen = errors.New("blackboard: fact type has open sources")
+// ErrSourcesOpen is returned by direct posting after a source for the exact
+// type has been registered, even if all sources have closed.
+var ErrSourcesOpen = errors.New("blackboard: fact type has registered sources")
 
 // Blackboard retains typed knowledge for one application-defined cause.
 // Construct it with NewBlackBoard; the zero value and nil receiver are invalid.
@@ -28,14 +28,14 @@ func NewBlackBoard() *Blackboard {
 // Facts are retained for the board's lifetime without eviction or persistence.
 // Posting uses ordinary Go assignment: referenced data is not deep-copied.
 // Callers must synchronize subsequent mutation of shared referenced data.
-// Post returns ErrSourcesOpen without appending while any source for F is open.
-// With no open sources, posting is allowed and creates no completion boundary.
+// Post returns ErrSourcesOpen without appending once any source for F has been
+// registered. Before that, direct posting creates no completion boundary.
 // Post is safe for concurrent use with all board and source operations.
 func (b *Blackboard) Post[F any](fact F) error {
 	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.openSources != 0 {
+	if len(h.sourceNames) != 0 {
 		return ErrSourcesOpen
 	}
 	h.append(item[F]{kind: itemKindFact, fact: fact})
@@ -110,14 +110,15 @@ const (
 )
 
 type item[F any] struct {
-	kind itemKind
-	fact F
+	kind       itemKind
+	fact       F
+	sourceName string
 }
 
 type history[F any] struct {
 	mu            sync.Mutex
 	items         []item[F]
-	openSources   int
+	sourceNames   map[string]struct{}
 	subscriptions map[*subscriptionState[F]]struct{}
 }
 

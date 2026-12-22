@@ -35,7 +35,10 @@ func main() {
 	type Clue struct{ Description string }
 
 	board := blackboard.NewBlackBoard()
-	source := board.Open[Clue]()
+	source, err := board.Open[Clue]("initial-discovery")
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer source.Close()
 	if err := source.Post(Clue{Description: "A fingerprint was found"}); err != nil {
 		log.Fatal(err)
@@ -45,7 +48,7 @@ func main() {
 	participant := board.Subscribe(func(clue Clue) error {
 		fmt.Println(clue.Description)
 		return nil
-	}, blackboard.WhenComplete(func() {
+	}, blackboard.WhenComplete(func(string) {
 		done <- struct{}{}
 	}))
 	defer participant.Cancel()
@@ -55,13 +58,12 @@ func main() {
 }
 ```
 
-Subscriptions run asynchronously. Closing the last source records a boundary;
+Subscriptions run asynchronously. Closing each source records a named boundary;
 each participant processes earlier facts before receiving that notification.
 Subscriptions stay active across boundaries until explicitly canceled.
 
-**Breaking change:** `board.Complete[T]()` and `ErrTypeComplete` have been removed.
-`WhenComplete` now notifies at every retained boundary rather than ending a
-subscription.
+**Breaking change:** Sources require unique names and return an error when opened.
+`WhenComplete` callbacks receive the name of each closed source.
 
 ## Features
 
@@ -75,9 +77,9 @@ subscription.
   a slow participant does not block posting or other participants.
 - **Filtering:** `WithFilter` selects entries for one participant without changing
   retained history.
-- **Source-owned completion:** closing the last source records a boundary,
+- **Source-owned completion:** closing a named source records its boundary,
   including for empty lifetimes. `WhenComplete` observes each boundary without
-  terminating the subscription.
+  terminating the subscription; `WhenSourcesComplete` waits for a chosen subset.
 - **Error isolation:** callback errors pause only the affected subscription by
   default. `OnError` can handle them and continue.
 
@@ -86,35 +88,36 @@ subscription.
 | API | Purpose |
 | --- | --- |
 | `blackboard.NewBlackBoard()` | Create an independent board. The zero value is invalid; do not copy a board. |
-| `board.Post(fact)` | Append when no sources for the exact type are open, without creating a boundary. An explicit type argument is supported. |
-| `board.Open[F]()` | Register an independent typed source. Opening adds no history; fresh sources can open after earlier ones close. |
+| `board.Post(fact)` | Append before any source for the exact type is registered, without creating a boundary. An explicit type argument is supported. |
+| `board.Open[F](name)` | Register an independent named typed source, returning an error for an empty or reused name. Opening adds no history. |
 | `source.Post(fact)` | Append through this source while it is open. |
-| `source.Close()` | Close this source idempotently; the last source's closure records a completion boundary. |
+| `source.Close()` | Close this source idempotently and record its named completion boundary. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
 | `index.Lookup(key)` | Return all retained facts with that key, in append order with duplicates preserved. |
 | `index.GetByKey(key)` | Return the fact and `true` only when exactly one retained fact has that key. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's fact type; return a `Subscription` handle. |
 | `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact fact type. |
-| `blackboard.WhenComplete(callback)` | Run once per retained boundary after the subscription processes earlier facts, including filtered facts, and callback errors are handled or cleared; keep following history. |
+| `blackboard.WhenComplete(callback)` | Receive the source name once per retained boundary after earlier facts and errors are processed. |
+| `blackboard.WhenSourcesComplete(callback, names...)` | Notify once when all selected names have completed; continue following history. |
 | `blackboard.OnError(handler)` | Handle each fact callback error with `PauseSubscription` or `ContinueSubscription`. |
 | `blackboard.AfterCancelation(callback)` | Run once after a canceled subscription finishes admitted work and any resulting error handling. |
 | `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
 | `participant.Cancel()` | Permanently stop the subscription without waiting for an already admitted callback. |
 
-Direct posting while any source for the exact type is open returns an error
-matching `blackboard.ErrSourcesOpen` through `errors.Is`. Posting through a closed
-source returns `blackboard.ErrSourceClosed`, even after a fresh source opens.
-Rejected posts append nothing. With no open sources, direct posting is legal
-before the first lifetime or after any boundary, but never creates a boundary.
+Direct posting after any source for the exact type has been registered returns
+an error matching `blackboard.ErrSourcesOpen` through `errors.Is`, even after
+all sources close. Posting through a closed source returns
+`blackboard.ErrSourceClosed`. Rejected posts append nothing. Direct posting
+before the first source is registered never creates a boundary.
 
 Source handles can be copied, but copies share one lifetime: closing any copy
 closes that source exactly once. Owners should `defer source.Close()`; a leaked
-source prevents the next completion boundary. The zero-value source is invalid.
-Register producers intended to share a boundary before starting their work so
-their lifetimes overlap. A gap between registrations records an earlier boundary.
-Opening and closing sources do not execute or wait for participant work.
+source prevents its own completion boundary. The zero-value source is invalid.
+Names must be non-empty and cannot be reused for the same exact type and board,
+even after closure. Opening and closing sources do not execute or wait for
+participant work.
 
 Facts and boundaries share one append order within each exact type and board.
 Late subscribers replay **every** historical boundary, not just the most recent
@@ -168,6 +171,11 @@ Options are applied in order; the last option of each kind wins. Nil callbacks,
 filters, completion functions, error handlers, or options panic synchronously,
 as does registering a filter for a different exact type. Panics in user code are
 not recovered, and an unrecognized error handler result panics on the worker.
+
+`WhenSourcesComplete` waits for a selected subset of names, including completions
+replayed from history. It fires once, but subscriptions still receive all facts,
+and other sources can open or post afterward. A missing name leaves it waiting.
+It is an alternative to `WhenComplete`: the last completion option wins.
 
 An `OnError` handler runs once per failed fact callback, on the same worker
 outside library locks. A failure is not visible via `Error()` and cannot be

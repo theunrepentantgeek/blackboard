@@ -21,7 +21,7 @@ type subscriptionState[F any] struct {
 	history          *history[F]
 	callback         func(F) error
 	filter           func(F) bool
-	whenComplete     func()
+	whenComplete     func(string)
 	onError          func(error) ErrorResult
 	afterCancelation func()
 	wake             chan struct{}
@@ -33,8 +33,10 @@ type subscriptionState[F any] struct {
 // Subscribe starts asynchronous, serial processing of all retained and future
 // facts posted under the exact type argument F. Historical processing does
 // not require another post, and can begin before Subscribe returns.
-// Each retained completion boundary invokes the optional completion callback
-// after earlier facts and errors are processed. Boundaries do not terminate the
+// Each retained completion boundary passes its source name to the optional
+// completion callback after earlier facts and errors are processed. A
+// WhenSourcesComplete option instead waits for its requested subset.
+// Boundaries do not terminate the
 // subscription; its owner must call Cancel, including after completion callbacks.
 // Options configure filtering, completion, error handling, and cancellation
 // notification. By default every entry is eligible for delivery and callback
@@ -185,7 +187,7 @@ func (s *subscriptionState[F]) run() {
 		switch entry.kind {
 		case itemKindCompletion:
 			if s.whenComplete != nil {
-				s.whenComplete()
+				s.whenComplete(entry.sourceName)
 			}
 			continue
 		case itemKindFact:

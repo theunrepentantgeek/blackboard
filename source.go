@@ -5,6 +5,12 @@ import "errors"
 // ErrSourceClosed is returned when posting through a closed source.
 var ErrSourceClosed = errors.New("blackboard: source is closed")
 
+// ErrSourceNameEmpty is returned when opening a source without a name.
+var ErrSourceNameEmpty = errors.New("blackboard: source name is empty")
+
+// ErrSourceNameInUse is returned when a source name has already been registered.
+var ErrSourceNameInUse = errors.New("blackboard: source name is already registered")
+
 // Source is an independently owned producer for one exact type on one board.
 // Copies share one lifetime. Construct sources with Blackboard.Open; the zero
 // value is invalid. The owner must Close the source when finished.
@@ -14,20 +20,31 @@ type Source[F any] struct {
 
 type sourceState[F any] struct {
 	history *history[F]
+	name    string
 	closed  bool
 }
 
-// Open registers a source for the exact type argument F without adding history.
-// Sources intended to share a completion boundary must overlap their lifetimes:
-// register them before starting work that might close the last source.
-// Fresh sources can open after earlier ones close; retained history is preserved.
+// Open registers a named source for the exact type argument F without adding
+// history. Names must be non-empty and unique for that type and board for its
+// lifetime, including after closure. It returns ErrSourceNameEmpty or
+// ErrSourceNameInUse without registering a source on invalid input.
+// Fresh names can open after earlier sources close; retained history is preserved.
 // Open is safe concurrently and does not wait for subscription work.
-func (b *Blackboard) Open[F any]() Source[F] {
+func (b *Blackboard) Open[F any](name string) (Source[F], error) {
 	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.openSources++
-	return Source[F]{state: &sourceState[F]{history: h}}
+	if name == "" {
+		return Source[F]{}, ErrSourceNameEmpty
+	}
+	if _, exists := h.sourceNames[name]; exists {
+		return Source[F]{}, ErrSourceNameInUse
+	}
+	if h.sourceNames == nil {
+		h.sourceNames = make(map[string]struct{})
+	}
+	h.sourceNames[name] = struct{}{}
+	return Source[F]{state: &sourceState[F]{history: h, name: name}}, nil
 }
 
 // Post appends a fact to the source's exact-type history using ordinary Go
@@ -48,8 +65,8 @@ func (s Source[F]) Post(fact F) error {
 }
 
 // Close permanently closes only this source, once across all handle copies.
-// Closing the last open source records an ordered completion boundary, including
-// for an empty lifetime. Subscriptions replay every boundary and remain active
+// Each closure records a named, ordered completion boundary, including for an
+// empty lifetime. Subscriptions replay every boundary and remain active
 // until canceled; a boundary does not prohibit later facts or new sources.
 // Close is idempotent and safe concurrently. It does not execute or wait for
 // subscription work. A zero-value source panics synchronously.
@@ -62,10 +79,7 @@ func (s Source[F]) Close() {
 		return
 	}
 	state.closed = true
-	h.openSources--
-	if h.openSources == 0 {
-		h.append(item[F]{kind: itemKindCompletion})
-	}
+	h.append(item[F]{kind: itemKindCompletion, sourceName: state.name})
 }
 
 func (s Source[F]) validState() *sourceState[F] {

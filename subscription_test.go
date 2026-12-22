@@ -135,7 +135,7 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		source := b.Open[int]()
+		source := openTestSource[int](b)
 		entered, release := make(chan struct{}), make(chan struct{})
 		finishCallback := sync.OnceFunc(func() { close(release) })
 		defer finishCallback()
@@ -149,7 +149,7 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 				<-release
 			}
 			return nil
-		}, WhenComplete(func() { completions++ }), AfterCancelation(func() {
+		}, WhenComplete(func(_ string) { completions++ }), AfterCancelation(func() {
 			sub.Cancel()
 			sub.ClearError()
 			_ = sub.Error()
