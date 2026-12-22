@@ -10,7 +10,7 @@ type SubscriptionOption func(*config)
 type config struct {
 	factType         reflect.Type
 	filter           any
-	whenComplete     func()
+	whenComplete     func(string)
 	onError          func(error) ErrorResult
 	afterCancelation func()
 }
@@ -46,20 +46,60 @@ func WithFilter[F any](predicate func(F) bool) SubscriptionOption {
 	}
 }
 
-// WhenComplete configures a callback for every retained last-source closure
-// boundary, including historical replay, empty lifetimes, and filtered-out facts.
+// WhenComplete configures a callback for every retained source closure boundary,
+// passing its name, including historical replay and empty lifetimes.
 // It runs serially on the subscription's worker outside library locks, after
 // earlier fact callbacks return and their errors are handled or cleared.
 // The subscription continues afterward until explicitly canceled: a boundary
 // does not permit permanent output closure. Cancellation suppresses notifications
 // unless already admitted.
-// A nil callback panics synchronously.
-func WhenComplete(callback func()) SubscriptionOption {
+// A nil callback panics synchronously. WhenComplete and WhenAllSourcesComplete
+// are alternatives; the last completion option wins.
+func WhenComplete(callback func(string)) SubscriptionOption {
 	if callback == nil {
 		panic("blackboard: nil subscription completion callback")
 	}
 	return func(c *config) {
 		c.whenComplete = callback
+	}
+}
+
+// WhenAllSourcesComplete invokes callback once after all named sources have
+// completed for this subscription. Other sources may still post or open, and
+// all facts remain eligible for delivery. The subscription remains active.
+// The names form a set and need not include every source for the type.
+// A misspelled name or one no source will ever use is a programming error:
+// the callback will never run. Sources can be registered after subscribing.
+// It panics synchronously for a nil callback, no names, or an empty name.
+// This and WhenComplete are alternatives; the last completion option wins.
+func WhenAllSourcesComplete(callback func(), names ...string) SubscriptionOption {
+	if callback == nil {
+		panic("blackboard: nil source completion callback")
+	}
+	if len(names) == 0 {
+		panic("blackboard: no source names")
+	}
+	expected := make(map[string]struct{}, len(names))
+	for _, name := range names {
+		if name == "" {
+			panic("blackboard: empty source name")
+		}
+		expected[name] = struct{}{}
+	}
+	return func(c *config) {
+		remaining := make(map[string]struct{}, len(expected))
+		for name := range expected {
+			remaining[name] = struct{}{}
+		}
+		c.whenComplete = func(name string) {
+			if _, ok := remaining[name]; !ok {
+				return
+			}
+			delete(remaining, name)
+			if len(remaining) == 0 {
+				callback()
+			}
+		}
 	}
 }
 
