@@ -1,6 +1,9 @@
 package blackboard
 
-import "reflect"
+import (
+	"maps"
+	"reflect"
+)
 
 // SubscriptionOption configures a subscription before its worker starts.
 // Options are applied in order; the last option of each kind wins.
@@ -37,11 +40,14 @@ func WithFilter[F any](predicate func(F) bool) SubscriptionOption {
 	if predicate == nil {
 		panic("blackboard: nil subscription filter")
 	}
+
 	factType := reflect.TypeFor[F]()
+
 	return func(c *config) {
 		if c.factType != factType {
 			panic("blackboard: subscription filter type does not match fact type")
 		}
+
 		c.filter = predicate
 	}
 }
@@ -59,6 +65,7 @@ func WhenComplete(callback func(string)) SubscriptionOption {
 	if callback == nil {
 		panic("blackboard: nil subscription completion callback")
 	}
+
 	return func(c *config) {
 		c.whenComplete = callback
 	}
@@ -76,29 +83,35 @@ func WhenAllSourcesComplete(callback func(), names ...string) SubscriptionOption
 	if callback == nil {
 		panic("blackboard: nil source completion callback")
 	}
+
 	if len(names) == 0 {
 		panic("blackboard: no source names")
 	}
+
 	expected := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		if name == "" {
 			panic("blackboard: empty source name")
 		}
+
 		expected[name] = struct{}{}
 	}
+
 	return func(c *config) {
-		remaining := make(map[string]struct{}, len(expected))
-		for name := range expected {
-			remaining[name] = struct{}{}
+		c.whenComplete = waitForSources(maps.Clone(expected), callback)
+	}
+}
+
+func waitForSources(remaining map[string]struct{}, callback func()) func(string) {
+	return func(name string) {
+		if _, ok := remaining[name]; !ok {
+			return
 		}
-		c.whenComplete = func(name string) {
-			if _, ok := remaining[name]; !ok {
-				return
-			}
-			delete(remaining, name)
-			if len(remaining) == 0 {
-				callback()
-			}
+
+		delete(remaining, name)
+
+		if len(remaining) == 0 {
+			callback()
 		}
 	}
 }
@@ -115,6 +128,7 @@ func OnError(handler func(error) ErrorResult) SubscriptionOption {
 	if handler == nil {
 		panic("blackboard: nil subscription error handler")
 	}
+
 	return func(c *config) {
 		c.onError = handler
 	}
@@ -131,6 +145,7 @@ func AfterCancelation(callback func()) SubscriptionOption {
 	if callback == nil {
 		panic("blackboard: nil subscription cancellation callback")
 	}
+
 	return func(c *config) {
 		c.afterCancelation = callback
 	}

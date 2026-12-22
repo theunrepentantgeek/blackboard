@@ -10,15 +10,20 @@ import (
 )
 
 func TestSourceLifetimes(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
+
 		var events []int
+
 		sub := b.Subscribe(func(value int) error {
 			events = append(events, value)
+
 			return nil
 		}, WhenComplete(func(_ string) { events = append(events, -1) }))
 		defer sub.Cancel()
+
 		g.Expect(b.Post(0)).To(Succeed())
 		first, second := openTestSource[int](b), openTestSource[int](b)
 		err := b.Post(99)
@@ -33,6 +38,7 @@ func TestSourceLifetimes(t *testing.T) {
 		second.Close()
 		g.Expect(b.Post(3)).To(MatchError(ErrSourcesOpen))
 		fresh := openTestSource[int](b)
+
 		first.Close()
 		g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
 		g.Expect(first.Post(99)).To(MatchError(ErrSourceClosed))
@@ -46,6 +52,7 @@ func TestSourceLifetimes(t *testing.T) {
 }
 
 func TestDirectPostRemainsBlockedAfterSourceCloses(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	g.Expect(b.Post(1)).To(Succeed())
@@ -56,6 +63,7 @@ func TestDirectPostRemainsBlockedAfterSourceCloses(t *testing.T) {
 }
 
 func TestNamedSourceRegistration(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
 
@@ -67,6 +75,7 @@ func TestNamedSourceRegistration(t *testing.T) {
 	_, err = b.Open[int]("discovery")
 	g.Expect(err).To(MatchError(ErrSourceNameInUse))
 	source.Close()
+
 	_, err = b.Open[int]("discovery")
 	g.Expect(err).To(MatchError(ErrSourceNameInUse))
 	other, err := b.Open[int]("analysis")
@@ -76,16 +85,21 @@ func TestNamedSourceRegistration(t *testing.T) {
 	differentType, err := b.Open[string]("discovery")
 	g.Expect(err).To(Succeed())
 	differentType.Close()
+
 	differentBoard, err := NewBlackBoard().Open[int]("discovery")
 	g.Expect(err).To(Succeed())
 	differentBoard.Close()
 }
 
 func TestNamedSourceConcurrentRegistration(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
+
 	const count = 32
+
 	results := make(chan error, count)
+
 	var work sync.WaitGroup
 	for range count {
 		work.Go(func() {
@@ -93,12 +107,16 @@ func TestNamedSourceConcurrentRegistration(t *testing.T) {
 			if err == nil {
 				source.Close()
 			}
+
 			results <- err
 		})
 	}
+
 	work.Wait()
 	close(results)
+
 	successes := 0
+
 	for err := range results {
 		if err == nil {
 			successes++
@@ -106,15 +124,21 @@ func TestNamedSourceConcurrentRegistration(t *testing.T) {
 			g.Expect(err).To(MatchError(ErrSourceNameInUse))
 		}
 	}
+
 	g.Expect(successes).To(Equal(1))
 }
 
 func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
+
 	type clue string
+
 	b, other := NewBlackBoard(), NewBlackBoard()
+
 	source := openTestSource[clue](b)
 	defer source.Close()
+
 	g.Expect(b.Post(clue("rejected"))).To(MatchError(ErrSourcesOpen))
 	g.Expect(b.Post("ordinary")).To(Succeed())
 	g.Expect(b.Post[any](clue("interface"))).To(Succeed())
@@ -124,6 +148,7 @@ func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
 }
 
 func TestSourcePreservesNilAndZeroFacts(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	values := openTestSource[any](b)
@@ -131,6 +156,7 @@ func TestSourcePreservesNilAndZeroFacts(t *testing.T) {
 	g.Expect(values.Post(0)).To(Succeed())
 	g.Expect(values.Post(nil)).To(Succeed())
 	values.Close()
+
 	pointers := openTestSource[*int](b)
 	g.Expect(pointers.Post(nil)).To(Succeed())
 	pointers.Close()
@@ -139,34 +165,44 @@ func TestSourcePreservesNilAndZeroFacts(t *testing.T) {
 }
 
 func TestSourceRejectsZeroHandles(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
+
 	var source Source[int]
-	g.Expect(func() { source.Post(1) }).To(Panic())
+
+	g.Expect(func() { _ = source.Post(1) }).To(Panic())
 	g.Expect(func() { source.Close() }).To(Panic())
 }
 
 func TestOpenRejectsInvalidBoards(t *testing.T) {
+	t.Parallel()
+
 	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			NewWithT(t).Expect(func() { openTestSource[int](b) }).To(Panic())
 		})
 	}
 }
 
 func TestSourceCopiesCloseOnce(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		source, peer := openTestSource[int](b), openTestSource[int](b)
 		copied := source
 		completions := 0
+
 		sub := b.Subscribe(func(int) error { return nil },
 			WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
+
 		var work sync.WaitGroup
 		for range 20 {
 			work.Go(func() { copied.Close() })
 		}
+
 		work.Wait()
 		synctest.Wait()
 		g.Expect(completions).To(Equal(1))
@@ -177,24 +213,34 @@ func TestSourceCopiesCloseOnce(t *testing.T) {
 		g.Expect(completions).To(Equal(2))
 	})
 }
+
 func TestSourceConcurrentCloses(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
+
 		sources := make([]Source[int], 20)
 		for i := range sources {
 			sources[i] = openTestSource[int](b)
 			g.Expect(sources[i].Post(i)).To(Succeed())
 		}
+
 		var got []int
+
 		completions := 0
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
+
 			return nil
 		}, WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
+
 		start := make(chan struct{})
+
 		var work sync.WaitGroup
+
 		for _, source := range sources {
 			for range 2 {
 				work.Go(func() {
@@ -203,6 +249,7 @@ func TestSourceConcurrentCloses(t *testing.T) {
 				})
 			}
 		}
+
 		close(start)
 		work.Wait()
 		synctest.Wait()
@@ -213,22 +260,32 @@ func TestSourceConcurrentCloses(t *testing.T) {
 }
 
 func TestSourcePostRacesOwnClose(t *testing.T) {
+	t.Parallel()
+
 	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
 			g := NewWithT(t)
 			b := NewBlackBoard()
 			source := openTestSource[int](b)
+
 			var events []int
+
 			sub := b.Subscribe(func(value int) error {
 				events = append(events, value)
+
 				return nil
 			}, WhenComplete(func(_ string) { events = append(events, -1) }))
 			defer sub.Cancel()
+
 			start := make(chan struct{})
-			var postError error
-			var work sync.WaitGroup
+
+			var (
+				postError error
+				work      sync.WaitGroup
+			)
 			work.Go(func() {
 				<-start
+
 				postError = source.Post(1)
 			})
 			work.Go(func() {
@@ -238,6 +295,7 @@ func TestSourcePostRacesOwnClose(t *testing.T) {
 			close(start)
 			work.Wait()
 			synctest.Wait()
+
 			if postError == nil {
 				g.Expect(events).To(Equal([]int{1, -1}))
 				g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1}))
@@ -251,34 +309,49 @@ func TestSourcePostRacesOwnClose(t *testing.T) {
 }
 
 func TestSourceOpenRacesLastClose(t *testing.T) {
+	t.Parallel()
+
 	for _, order := range []string{"open first", "close first", "overlap"} {
 		t.Run(order, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
 				old := openTestSource[int](b)
+
 				var events []int
+
 				sub := b.Subscribe(func(value int) error {
 					events = append(events, value)
+
 					return nil
 				}, WhenComplete(func(_ string) { events = append(events, -1) }))
 				defer sub.Cancel()
+
 				start, opened, closed := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				var fresh Source[int]
-				var work sync.WaitGroup
+
+				var (
+					fresh Source[int]
+					work  sync.WaitGroup
+				)
 				work.Go(func() {
 					<-start
+
 					if order == "close first" {
 						<-closed
 					}
+
 					fresh = openTestSource[int](b)
+
 					close(opened)
 				})
 				work.Go(func() {
 					<-start
+
 					if order == "open first" {
 						<-opened
 					}
+
 					old.Close()
 					close(closed)
 				})
@@ -296,50 +369,65 @@ func TestSourceOpenRacesLastClose(t *testing.T) {
 }
 
 func TestSourceRegistrationRacesDirectPost(t *testing.T) {
+	t.Parallel()
+
 	for _, order := range []string{"post first", "open first", "overlap"} {
 		t.Run(order, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+
 				var events []int
+
 				sub := b.Subscribe(func(value int) error {
 					events = append(events, value)
+
 					return nil
 				}, WhenComplete(func(_ string) { events = append(events, -1) }))
 				defer sub.Cancel()
+
 				start, posted, opened := make(chan struct{}), make(chan struct{}), make(chan struct{})
-				var source Source[int]
-				var postError error
-				var work sync.WaitGroup
+
+				var (
+					source    Source[int]
+					postError error
+					work      sync.WaitGroup
+				)
 				work.Go(func() {
 					<-start
+
 					if order == "post first" {
 						<-posted
 					}
+
 					source = openTestSource[int](b)
+
 					close(opened)
 				})
 				work.Go(func() {
 					<-start
+
 					if order == "open first" {
 						<-opened
 					}
+
 					postError = b.Post(1)
+
 					close(posted)
 				})
 				close(start)
 				work.Wait()
-				if order == "post first" {
-					g.Expect(postError).To(Succeed())
-				} else if order == "open first" {
-					g.Expect(postError).To(MatchError(ErrSourcesOpen))
-				}
+
 				g.Expect(source.Post(2)).To(Succeed())
 				source.Close()
 				synctest.Wait()
+
 				if postError == nil {
+					g.Expect(order).NotTo(Equal("open first"))
 					g.Expect(events).To(Equal([]int{1, 2, -1}))
 				} else {
+					g.Expect(order).NotTo(Equal("post first"))
 					g.Expect(postError).To(MatchError(ErrSourcesOpen))
 					g.Expect(events).To(Equal([]int{2, -1}))
 				}
@@ -349,22 +437,32 @@ func TestSourceRegistrationRacesDirectPost(t *testing.T) {
 }
 
 func TestSourceClosureRacesDirectPost(t *testing.T) {
+	t.Parallel()
+
 	for range 50 {
 		synctest.Test(t, func(t *testing.T) {
 			g := NewWithT(t)
 			b := NewBlackBoard()
 			source := openTestSource[int](b)
+
 			var events []int
+
 			sub := b.Subscribe(func(value int) error {
 				events = append(events, value)
+
 				return nil
 			}, WhenComplete(func(_ string) { events = append(events, -1) }))
 			defer sub.Cancel()
+
 			start := make(chan struct{})
-			var postError error
-			var work sync.WaitGroup
+
+			var (
+				postError error
+				work      sync.WaitGroup
+			)
 			work.Go(func() {
 				<-start
+
 				postError = b.Post(1)
 			})
 			work.Go(func() {

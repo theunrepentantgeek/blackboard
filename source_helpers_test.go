@@ -12,5 +12,6 @@ func openTestSource[F any](b *Blackboard) Source[F] {
 	if err != nil {
 		panic(err)
 	}
+
 	return source
 }

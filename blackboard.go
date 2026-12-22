@@ -35,10 +35,13 @@ func (b *Blackboard) Post[F any](fact F) error {
 	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if len(h.sourceNames) != 0 {
 		return ErrSourcesOpen
 	}
+
 	h.append(item[F]{kind: itemKindFact, fact: fact})
+
 	return nil
 }
 
@@ -57,8 +60,10 @@ func (b *Blackboard) Query[F any](predicate func(F) bool) []F {
 	if predicate == nil {
 		panic("blackboard: nil query predicate")
 	}
+
 	h := b.history[F]()
 	h.mu.Lock()
+
 	candidates := make([]F, 0, len(h.items))
 	for _, entry := range h.items {
 		switch entry.kind {
@@ -78,7 +83,9 @@ func (b *Blackboard) Query[F any](predicate func(F) bool) []F {
 			matches = append(matches, candidate)
 		}
 	}
+
 	clear(candidates[len(matches):])
+
 	return matches
 }
 
@@ -86,19 +93,24 @@ func (b *Blackboard) history[F any]() *history[F] {
 	if b == nil {
 		panic("blackboard: nil Blackboard")
 	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
+
 	if b.histories == nil {
 		panic("blackboard: use NewBlackBoard to construct a Blackboard")
 	}
+
 	key := reflect.TypeFor[F]()
 	if existing, ok := b.histories[key]; ok {
-		return existing.(*history[F])
+		return existing.(*history[F]) //nolint:revive // The map key is the history's exact fact type.
 	}
+
 	h := &history[F]{
 		subscriptions: make(map[*subscriptionState[F]]struct{}),
 	}
 	b.histories[key] = h
+
 	return h
 }
 

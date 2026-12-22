@@ -47,24 +47,30 @@ func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...Subscri
 	if callback == nil {
 		panic("blackboard: nil subscription callback")
 	}
+
 	cfg := config{
 		factType: reflect.TypeFor[F](),
 	}
+
 	for _, option := range options {
 		if option == nil {
 			// A nil option is a development error, not a runtime failure.
 			panic("blackboard: nil subscription option")
 		}
+
 		option(&cfg)
 	}
+
 	var filter func(F) bool
 	if cfg.filter != nil {
 		var ok bool
+
 		filter, ok = cfg.filter.(func(F) bool)
 		if !ok {
 			panic("blackboard: subscription filter type does not match fact type")
 		}
 	}
+
 	h := b.history[F]()
 	state := &subscriptionState[F]{
 		history:          h,
@@ -78,7 +84,9 @@ func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...Subscri
 	h.mu.Lock()
 	h.subscriptions[state] = struct{}{}
 	h.mu.Unlock()
+
 	go state.run()
+
 	return Subscription{
 		control: state,
 	}
@@ -116,6 +124,7 @@ func (s Subscription) validControl() subscriptionControl {
 	if s.control == nil {
 		panic("blackboard: invalid zero-value Subscription")
 	}
+
 	return s.control
 }
 
@@ -130,9 +139,11 @@ func (s *subscriptionState[F]) cancel() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if s.canceled {
 		return
 	}
+
 	s.canceled = true
 	delete(h.subscriptions, s)
 	s.signal()
@@ -141,6 +152,7 @@ func (s *subscriptionState[F]) cancel() {
 func (s *subscriptionState[F]) err() error {
 	s.history.mu.Lock()
 	defer s.history.mu.Unlock()
+
 	return s.failure
 }
 
@@ -148,9 +160,11 @@ func (s *subscriptionState[F]) clearError() {
 	h := s.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if s.canceled || s.failure == nil {
 		return
 	}
+
 	s.failure = nil
 	s.signal()
 }
@@ -163,67 +177,93 @@ func (s *subscriptionState[F]) run() {
 		s.onError = nil
 		s.afterCancelation = nil
 	}()
+
+	for {
+		entry, ok := s.nextItem()
+		if !ok || !s.deliver(entry) {
+			break
+		}
+	}
+
+	if s.afterCancelation != nil {
+		s.afterCancelation()
+	}
+}
+
+func (s *subscriptionState[F]) nextItem() (item[F], bool) {
 	h := s.history
 	for {
 		h.mu.Lock()
 		if s.canceled {
 			h.mu.Unlock()
-			break
+
+			return item[F]{}, false
 		}
-		if s.failure != nil {
+
+		if s.failure != nil || s.itemIndex == len(h.items) {
 			h.mu.Unlock()
 			<-s.wake
+
 			continue
 		}
-		if s.itemIndex == len(h.items) {
-			h.mu.Unlock()
-			<-s.wake
-			continue
-		}
+
 		entry := h.items[s.itemIndex]
 		s.itemIndex++
 		h.mu.Unlock()
 
-		switch entry.kind {
-		case itemKindCompletion:
-			if s.whenComplete != nil {
-				s.whenComplete(entry.sourceName)
-			}
-			continue
-		case itemKindFact:
+		return entry, true
+	}
+}
+
+func (s *subscriptionState[F]) deliver(entry item[F]) bool {
+	switch entry.kind {
+	case itemKindCompletion:
+		if s.whenComplete != nil {
+			s.whenComplete(entry.sourceName)
+		}
+
+		return true
+	case itemKindFact:
+		return s.deliverFact(entry.fact)
+	default:
+		panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
+	}
+}
+
+func (s *subscriptionState[F]) deliverFact(fact F) bool {
+	if s.filter != nil {
+		if !s.filter(fact) {
+			return true
+		}
+
+		s.history.mu.Lock()
+		canceled := s.canceled
+		s.history.mu.Unlock()
+
+		if canceled {
+			return false
+		}
+	}
+
+	if err := s.callback(fact); err != nil {
+		s.handleError(err)
+	}
+
+	return true
+}
+
+func (s *subscriptionState[F]) handleError(err error) {
+	if s.onError != nil {
+		switch result := s.onError(err); result {
+		case ContinueSubscription:
+			return
+		case PauseSubscription:
 		default:
-			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
-		}
-		fact := entry.fact
-
-		if s.filter != nil {
-			if !s.filter(fact) {
-				continue
-			}
-			h.mu.Lock()
-			canceled := s.canceled
-			h.mu.Unlock()
-			if canceled {
-				break
-			}
-		}
-
-		if err := s.callback(fact); err != nil {
-			if s.onError != nil {
-				switch result := s.onError(err); result {
-				case ContinueSubscription:
-					continue
-				case PauseSubscription:
-				default:
-					panic(fmt.Sprintf("blackboard: invalid subscription error handler result %q", result))
-				}
-			}
-			h.mu.Lock()
-			s.failure = err
-			h.mu.Unlock()
+			panic(fmt.Sprintf("blackboard: invalid subscription error handler result %q", result))
 		}
 	}
-	if s.afterCancelation != nil {
-		s.afterCancelation()
-	}
+
+	s.history.mu.Lock()
+	s.failure = err
+	s.history.mu.Unlock()
 }

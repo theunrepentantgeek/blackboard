@@ -8,6 +8,8 @@ import (
 )
 
 func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(*Blackboard) Subscription{
 		"nil option": func(b *Blackboard) Subscription {
 			return b.Subscribe(func(int) error { return nil }, nil)
@@ -39,19 +41,24 @@ func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
 	}
 	for name, register := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+
 				var sub Subscription
 				defer func() {
 					if sub.control != nil {
 						sub.Cancel()
 					}
 				}()
+
 				g.Expect(func() { sub = register(b) }).To(Panic())
+
 				h := b.history[int]()
 				h.mu.Lock()
 				defer h.mu.Unlock()
+
 				g.Expect(h.subscriptions).To(BeEmpty())
 			})
 		})
@@ -59,32 +66,42 @@ func TestOptionsRejectInvalidInputsBeforeWorker(t *testing.T) {
 }
 
 func TestMismatchedFilterReportsFactType(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
+
 	g.Expect(func() {
 		b.Subscribe(func(int) error { return nil }, WithFilter(func(string) bool { return true }))
 	}).To(PanicWith("blackboard: subscription filter type does not match fact type"))
 }
 
 func TestWithFilterLastOptionWins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		b.Post(1)
-		b.Post(2)
+		g.Expect(b.Post(1)).To(Succeed())
+		g.Expect(b.Post(2)).To(Succeed())
+
 		var got, examined []int
+
 		firstCalls := 0
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
+
 			return nil
 		}, WithFilter(func(int) bool {
 			firstCalls++
+
 			return false
 		}), WithFilter(func(value int) bool {
 			examined = append(examined, value)
+
 			return value == 2
 		}))
 		defer sub.Cancel()
+
 		synctest.Wait()
 		g.Expect(firstCalls).To(BeZero())
 		g.Expect(examined).To(Equal([]int{1, 2}))
@@ -93,29 +110,38 @@ func TestWithFilterLastOptionWins(t *testing.T) {
 }
 
 func TestOptionsUseIndependentConfigs(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		positive := WithFilter(func(value int) bool { return value > 0 })
+
 		var first, overridden, last []int
+
 		before := b.Subscribe(func(value int) error {
 			first = append(first, value)
+
 			return nil
 		}, positive)
 		defer before.Cancel()
+
 		middle := b.Subscribe(func(value int) error {
 			overridden = append(overridden, value)
+
 			return nil
 		}, positive, WithFilter(func(value int) bool { return value < 0 }))
 		defer middle.Cancel()
+
 		after := b.Subscribe(func(value int) error {
 			last = append(last, value)
+
 			return nil
 		}, positive)
 		defer after.Cancel()
-		b.Post(-1)
-		b.Post(0)
-		b.Post(1)
+
+		g.Expect(b.Post(-1)).To(Succeed())
+		g.Expect(b.Post(0)).To(Succeed())
+		g.Expect(b.Post(1)).To(Succeed())
 		synctest.Wait()
 		g.Expect(first).To(Equal([]int{1}))
 		g.Expect(overridden).To(Equal([]int{-1}))
@@ -147,14 +173,17 @@ func TestOnErrorOptionsReplaceAndCanBeReused(t *testing.T) {
 }
 
 func TestWhenCompleteLastOptionWins(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		first, last := 0, 0
+
 		sub := b.Subscribe(func(int) error { return nil },
 			WhenComplete(func(_ string) { first++ }),
 			WhenComplete(func(_ string) { last++ }))
 		defer sub.Cancel()
+
 		openTestSource[int](b).Close()
 		openTestSource[int](b).Close()
 		synctest.Wait()
@@ -164,19 +193,24 @@ func TestWhenCompleteLastOptionWins(t *testing.T) {
 }
 
 func TestAfterCancelationRejectsNilSynchronously(t *testing.T) {
+	t.Parallel()
 	NewWithT(t).Expect(func() { AfterCancelation(nil) }).To(Panic())
 }
 
 func TestAfterCancelationLastOptionWinsAndOnlyNotifiesOnCancel(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
+
 		var events []string
+
 		sub := b.Subscribe(func(int) error { return nil },
 			WhenComplete(func(_ string) { events = append(events, "boundary") }),
 			AfterCancelation(func() { events = append(events, "replaced") }),
 			AfterCancelation(func() { events = append(events, "canceled") }))
 		defer sub.Cancel()
+
 		openTestSource[int](b).Close()
 		synctest.Wait()
 		g.Expect(events).To(Equal([]string{"boundary"}))

@@ -18,24 +18,33 @@ func TestOnErrorCanContinueAfterRepeatedFailures(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		failures := []error{errors.New("first"), errors.New("second")}
-		var got []int
-		var handled []error
+
+		var (
+			got     []int
+			handled []error
+		)
+
 		handleSubscription := func(value int) error {
 			got = append(got, value)
 			if value < len(failures) {
 				return failures[value]
 			}
+
 			return nil
 		}
 		handleError := func(err error) ErrorResult {
 			handled = append(handled, err)
+
 			return ContinueSubscription
 		}
+
 		sub := b.Subscribe(handleSubscription, OnError(handleError))
 		defer sub.Cancel()
+
 		for value := range 3 {
 			g.Expect(b.Post(value)).To(Succeed())
 		}
+
 		synctest.Wait()
 		g.Expect(handled).To(HaveExactElements(BeIdenticalTo(failures[0]), BeIdenticalTo(failures[1])))
 		g.Expect(got).To(Equal([]int{0, 1, 2}))
@@ -49,19 +58,26 @@ func TestOnErrorCanPauseProcessing(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("cannot process clue")
-		var got []int
-		var handled []error
+
+		var (
+			got     []int
+			handled []error
+		)
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				return failure
 			}
+
 			return nil
 		}, OnError(func(err error) ErrorResult {
 			handled = append(handled, err)
+
 			return PauseSubscription
 		}))
 		defer sub.Cancel()
+
 		g.Expect(b.Post(1)).To(Succeed())
 		g.Expect(b.Post(2)).To(Succeed())
 		synctest.Wait()
@@ -77,7 +93,9 @@ func TestOnErrorCanPauseProcessing(t *testing.T) {
 
 func TestOnErrorWorkerPanics(t *testing.T) {
 	t.Parallel()
+
 	const childCase = "BLACKBOARD_TEST_ERROR_HANDLER_PANIC"
+
 	tests := map[string]struct {
 		handler func(error) ErrorResult
 		want    string
@@ -94,44 +112,46 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			g := NewWithT(t)
+
 			if os.Getenv(childCase) == name {
 				synctest.Test(t, func(t *testing.T) {
 					b := NewBlackBoard()
+
 					sub := b.Subscribe(func(int) error { return errors.New("fact callback failed") },
 						OnError(tc.handler))
 					defer sub.Cancel()
+
 					NewWithT(t).Expect(b.Post(1)).To(Succeed())
 					synctest.Wait()
 				})
+
 				return
 			}
-			cmd := exec.CommandContext(
-				t.Context(),
-				os.Args[0],
-				"-test.run=^TestOnErrorWorkerPanics$/^"+name+"$",
-				"-test.timeout=5s",
-			)
-			cmd.Env = append(os.Environ(), childCase+"="+name)
-			output, err := cmd.CombinedOutput()
-			var exit *exec.ExitError
-			g.Expect(errors.As(err, &exit)).To(BeTrue(), "expected the worker to panic: %s", output)
-			g.Expect(exit.ExitCode()).To(Equal(2), "%s", output)
-			g.Expect(string(output)).To(And(ContainSubstring("panic: "), ContainSubstring(tc.want)))
+
+			output := runPanicTest(t, "^TestOnErrorWorkerPanics$/^"+name+"$", childCase+"="+name)
+			NewWithT(t).Expect(output).To(And(ContainSubstring("panic: "), ContainSubstring(tc.want)))
 		})
 	}
 }
 
 func TestAfterCancelationWorkerPanics(t *testing.T) {
-	const childCase = "BLACKBOARD_TEST_CANCELATION_PANIC"
-	const unexpectedNotification = "notification ran during abnormal exit"
+	t.Parallel()
+
+	const (
+		childCase              = "BLACKBOARD_TEST_CANCELATION_PANIC"
+		unexpectedNotification = "notification ran during abnormal exit"
+	)
+
 	for _, name := range []string{"processing", "notification"} {
 		t.Run(name, func(t *testing.T) {
-			g := NewWithT(t)
+			t.Parallel()
+
 			if os.Getenv(childCase) == name {
 				synctest.Test(t, func(t *testing.T) {
+					g := NewWithT(t)
 					b := NewBlackBoard()
 					entered, release := make(chan struct{}), make(chan struct{})
+
 					sub := b.Subscribe(func(int) error {
 						close(entered)
 						<-release
@@ -140,29 +160,46 @@ func TestAfterCancelationWorkerPanics(t *testing.T) {
 						if name == "notification" {
 							panic("notification panic")
 						}
+
 						fmt.Println(unexpectedNotification)
 					}))
 					if name == "processing" {
 						g.Expect(b.Post(1)).To(Succeed())
 						<-entered
 					}
+
 					sub.Cancel()
 					close(release)
 					synctest.Wait()
 				})
+
 				return
 			}
-			cmd := exec.CommandContext(t.Context(), os.Args[0],
-				"-test.run=^TestAfterCancelationWorkerPanics$/^"+name+"$", "-test.timeout=5s")
-			cmd.Env = append(os.Environ(), childCase+"="+name)
-			output, err := cmd.CombinedOutput()
-			var exit *exec.ExitError
-			g.Expect(errors.As(err, &exit)).To(BeTrue(), "expected the worker to panic: %s", output)
-			g.Expect(exit.ExitCode()).To(Equal(2), "%s", output)
-			g.Expect(string(output)).To(ContainSubstring("panic: " + name + " panic"))
-			g.Expect(string(output)).NotTo(ContainSubstring(unexpectedNotification))
+
+			output := runPanicTest(t, "^TestAfterCancelationWorkerPanics$/^"+name+"$", childCase+"="+name)
+			g := NewWithT(t)
+			g.Expect(output).To(ContainSubstring("panic: " + name + " panic"))
+			g.Expect(output).NotTo(ContainSubstring(unexpectedNotification))
 		})
 	}
+}
+
+func runPanicTest(t *testing.T, run, childEnv string) string {
+	t.Helper()
+
+	//nolint:gosec // G204: This re-executes the test binary with an in-code subtest selector.
+	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run="+run, "-test.timeout=5s")
+
+	cmd.Env = append(os.Environ(), childEnv)
+	output, err := cmd.CombinedOutput()
+
+	var exit *exec.ExitError
+
+	g := NewWithT(t)
+	g.Expect(errors.As(err, &exit)).To(BeTrue(), "expected the worker to panic: %s", output)
+	g.Expect(exit.ExitCode()).To(Equal(2), "%s", output)
+
+	return string(output)
 }
 
 func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
@@ -172,31 +209,44 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 		b := NewBlackBoard()
 		source := openTestSource[int](b)
 		ready, entered, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+
 		releaseHandler := sync.OnceFunc(func() { close(release) })
 		defer releaseHandler()
+
 		failure := errors.New("pending failure")
-		var examined, got []int
-		var reportedInHandler error
+
+		var (
+			examined, got     []int
+			reportedInHandler error
+		)
+
 		completions := 0
+
 		var sub Subscription
+
 		sub = b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				return failure
 			}
+
 			return nil
 		}, OnError(func(error) ErrorResult {
 			<-ready
+
 			reportedInHandler = sub.Error()
 			sub.ClearError()
 			close(entered)
 			<-release
+
 			return PauseSubscription
 		}), WithFilter(func(value int) bool {
 			examined = append(examined, value)
+
 			return true
 		}), WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
+
 		close(ready)
 		g.Expect(source.Post(1)).To(Succeed())
 		synctest.Wait()
@@ -227,120 +277,161 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 
 func TestCancellationStillLetsErrorHandlerDecide(t *testing.T) {
 	t.Parallel()
+
 	phases := []string{"before_handler", "from_callback", "during_handler", "from_handler"}
 	for _, phase := range phases {
 		for _, decision := range []ErrorResult{PauseSubscription, ContinueSubscription} {
 			t.Run(phase+"/"+string(decision), func(t *testing.T) {
 				t.Parallel()
 				synctest.Test(t, func(t *testing.T) {
-					g := NewWithT(t)
-					b := NewBlackBoard()
-					source := openTestSource[int](b)
-					failure := errors.New("admitted fact failed")
-					ready, canceled := make(chan struct{}), make(chan struct{})
-					callbackRelease, handlerRelease := make(chan struct{}), make(chan struct{})
-					finishCallback := sync.OnceFunc(func() { close(callbackRelease) })
-					finishHandler := sync.OnceFunc(func() { close(handlerRelease) })
-					defer finishCallback()
-					defer finishHandler()
-					var got []int
-					var handled []error
-					var shutdown []error
-					completions := 0
-					var sub Subscription
-					cancel := func() {
-						sub.Cancel()
-						close(canceled)
-					}
-					sub = b.Subscribe(func(value int) error {
-						got = append(got, value)
-						if value != 1 {
-							return nil
-						}
-						<-ready
-						if phase == "from_callback" {
-							cancel()
-						}
-						<-callbackRelease
-						return failure
-					}, OnError(func(err error) ErrorResult {
-						handled = append(handled, err)
-						if phase == "from_handler" {
-							cancel()
-						}
-						<-handlerRelease
-						return decision
-					}), WhenComplete(func(_ string) { completions++ }), AfterCancelation(func() {
-						shutdown = append(shutdown, sub.Error())
-					}))
-					defer sub.Cancel()
-					close(ready)
-					g.Expect(source.Post(1)).To(Succeed())
-					g.Expect(source.Post(2)).To(Succeed())
-					source.Close()
-					synctest.Wait()
-					g.Expect(got).To(Equal([]int{1}))
-					g.Expect(handled).To(BeEmpty())
-					if phase == "before_handler" {
-						go cancel()
-						synctest.Wait()
-					}
-					if phase == "before_handler" || phase == "from_callback" {
-						g.Expect(canceled).To(BeClosed())
-					}
-
-					finishCallback()
-					synctest.Wait()
-					g.Expect(handled).To(HaveExactElements(BeIdenticalTo(failure)))
-					if phase == "during_handler" {
-						go cancel()
-						synctest.Wait()
-					}
-					g.Expect(canceled).To(BeClosed())
-					g.Expect(shutdown).To(BeEmpty())
-
-					finishHandler()
-					synctest.Wait()
-					sub.ClearError()
-					if decision == PauseSubscription {
-						g.Expect(sub.Error()).To(BeIdenticalTo(failure))
-						g.Expect(shutdown).To(HaveExactElements(BeIdenticalTo(failure)))
-					} else {
-						g.Expect(sub.Error()).To(Succeed())
-						g.Expect(shutdown).To(HaveExactElements(BeNil()))
-					}
-					g.Expect(handled).To(HaveExactElements(BeIdenticalTo(failure)))
-					g.Expect(got).To(Equal([]int{1}))
-					g.Expect(completions).To(BeZero())
+					testCancelationDuringErrorHandling(t, phase, decision)
 				})
 			})
 		}
 	}
 }
 
+func testCancelationDuringErrorHandling(t *testing.T, phase string, decision ErrorResult) {
+	t.Helper()
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	source := openTestSource[int](b)
+	failure := errors.New("admitted fact failed")
+	ready, canceled := make(chan struct{}), make(chan struct{})
+	callbackRelease, handlerRelease := make(chan struct{}), make(chan struct{})
+	finishCallback := sync.OnceFunc(func() { close(callbackRelease) })
+	finishHandler := sync.OnceFunc(func() { close(handlerRelease) })
+
+	defer finishCallback()
+	defer finishHandler()
+
+	var (
+		got      []int
+		handled  []error
+		shutdown []error
+		sub      Subscription
+	)
+
+	completions := 0
+	cancel := func() {
+		sub.Cancel()
+		close(canceled)
+	}
+
+	sub = b.Subscribe(func(value int) error {
+		got = append(got, value)
+		if value != 1 {
+			return nil
+		}
+
+		<-ready
+
+		if phase == "from_callback" {
+			cancel()
+		}
+
+		<-callbackRelease
+
+		return failure
+	}, OnError(func(err error) ErrorResult {
+		handled = append(handled, err)
+
+		if phase == "from_handler" {
+			cancel()
+		}
+
+		<-handlerRelease
+
+		return decision
+	}), WhenComplete(func(_ string) { completions++ }), AfterCancelation(func() {
+		shutdown = append(shutdown, sub.Error())
+	}))
+	defer sub.Cancel()
+
+	close(ready)
+	g.Expect(source.Post(1)).To(Succeed())
+	g.Expect(source.Post(2)).To(Succeed())
+	source.Close()
+	synctest.Wait()
+	g.Expect(got).To(Equal([]int{1}))
+	g.Expect(handled).To(BeEmpty())
+
+	if phase == "before_handler" {
+		go cancel()
+
+		synctest.Wait()
+	}
+
+	if phase == "before_handler" || phase == "from_callback" {
+		g.Expect(canceled).To(BeClosed())
+	}
+
+	finishCallback()
+	synctest.Wait()
+	g.Expect(handled).To(HaveExactElements(BeIdenticalTo(failure)))
+
+	if phase == "during_handler" {
+		go cancel()
+
+		synctest.Wait()
+	}
+
+	g.Expect(canceled).To(BeClosed())
+	g.Expect(shutdown).To(BeEmpty())
+
+	finishHandler()
+	synctest.Wait()
+	sub.ClearError()
+	expectCancelationError(t, sub.Error(), shutdown, decision, failure)
+	g.Expect(handled).To(HaveExactElements(BeIdenticalTo(failure)))
+	g.Expect(got).To(Equal([]int{1}))
+	g.Expect(completions).To(BeZero())
+}
+
+func expectCancelationError(t *testing.T, stored error, shutdown []error, decision ErrorResult, failure error) {
+	t.Helper()
+
+	matcher := BeNil()
+	if decision == PauseSubscription {
+		matcher = BeIdenticalTo(failure)
+	}
+
+	g := NewWithT(t)
+	g.Expect(stored).To(matcher)
+	g.Expect(shutdown).To(HaveExactElements(matcher))
+}
+
 func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("cannot process clue")
+
 		var examined, got []int
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				return failure
 			}
+
 			return nil
 		}, WithFilter(func(value int) bool {
 			examined = append(examined, value)
+
 			return true
 		}))
 		defer sub.Cancel()
-		b.Post(1)
-		b.Post(2)
+
+		g.Expect(b.Post(1)).To(Succeed())
+		g.Expect(b.Post(2)).To(Succeed())
 		synctest.Wait()
-		b.Post(3)
+		g.Expect(b.Post(3)).To(Succeed())
+
 		peer, peerValues := capture[int](b)
 		defer peer.Cancel()
+
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 		g.Expect(got).To(Equal([]int{1}))
@@ -355,29 +446,37 @@ func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
 }
 
 func TestClearDuringCallbackDoesNotPreclearFailure(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		failure := errors.New("later failure")
-		var got []int
-		var sub Subscription
+
+		var (
+			got []int
+			sub Subscription
+		)
+
 		sub = b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				sub.ClearError()
 				close(entered)
 				<-release
+
 				return failure
 			}
+
 			return nil
 		})
 		defer sub.Cancel()
+
 		sub.ClearError()
-		b.Post(1)
+		g.Expect(b.Post(1)).To(Succeed())
 		<-entered
 		sub.ClearError()
-		b.Post(2)
+		g.Expect(b.Post(2)).To(Succeed())
 		close(release)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
@@ -390,23 +489,29 @@ func TestClearDuringCallbackDoesNotPreclearFailure(t *testing.T) {
 }
 
 func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		first, second := errors.New("first"), errors.New("second")
+
 		var got []int
+
 		notified := make(chan struct{})
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
 				return first
 			}
+
 			return second
 		}, AfterCancelation(func() { close(notified) }))
 		defer sub.Cancel()
-		b.Post(1)
-		b.Post(2)
-		b.Post(3)
+
+		g.Expect(b.Post(1)).To(Succeed())
+		g.Expect(b.Post(2)).To(Succeed())
+		g.Expect(b.Post(3)).To(Succeed())
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(first))
 		sub.ClearError()
@@ -418,7 +523,7 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 		sub.ClearError()
 		synctest.Wait()
 		g.Expect(notified).To(BeClosed())
-		b.Post(4)
+		g.Expect(b.Post(4)).To(Succeed())
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(second))
 		g.Expect(got).To(Equal([]int{1, 2}))
@@ -426,19 +531,25 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 }
 
 func TestCanceledCallbackCanStillReportItsError(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		entered, release := make(chan struct{}), make(chan struct{})
 		failure := errors.New("active callback failed")
-		var shutdown []error
-		var sub Subscription
+
+		var (
+			shutdown []error
+			sub      Subscription
+		)
+
 		sub = b.Subscribe(func(int) error {
 			close(entered)
 			<-release
+
 			return failure
 		}, AfterCancelation(func() { shutdown = append(shutdown, sub.Error()) }))
-		b.Post(1)
+		g.Expect(b.Post(1)).To(Succeed())
 		<-entered
 		sub.Cancel()
 		sub.ClearError()
@@ -451,31 +562,41 @@ func TestCanceledCallbackCanStillReportItsError(t *testing.T) {
 }
 
 func TestConcurrentControlsCannotRestartCanceledSubscription(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		failure := errors.New("paused")
+
 		var got []int
+
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
+
 			return failure
 		})
-		b.Post(1)
+		g.Expect(b.Post(1)).To(Succeed())
 		synctest.Wait()
+
 		var controls sync.WaitGroup
+
 		start := make(chan struct{})
+
 		for range 100 {
-			copy := sub
+			handle := sub
+
 			controls.Go(func() {
 				<-start
-				copy.Error()
-				copy.ClearError()
-				copy.Cancel()
+
+				_ = handle.Error()
+				handle.ClearError()
+				handle.Cancel()
 			})
 		}
+
 		close(start)
 		controls.Wait()
-		b.Post(2)
+		g.Expect(b.Post(2)).To(Succeed())
 		sub.ClearError()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))

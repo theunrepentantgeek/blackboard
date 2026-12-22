@@ -8,6 +8,8 @@ import (
 )
 
 func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
+	t.Parallel()
+
 	tests := map[string]func(*Blackboard) Subscription{
 		"callback": func(b *Blackboard) Subscription {
 			return b.Subscribe[int](nil)
@@ -21,19 +23,24 @@ func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
 	}
 	for name, register := range tests {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
+
 				var returned Subscription
 				defer func() {
 					if returned.control != nil {
 						returned.Cancel()
 					}
 				}()
+
 				g.Expect(func() { returned = register(b) }).To(Panic())
+
 				h := b.history[int]()
 				h.mu.Lock()
 				defer h.mu.Unlock()
+
 				g.Expect(h.subscriptions).To(BeEmpty())
 			})
 		})
@@ -41,10 +48,14 @@ func TestSubscribeRejectsNilUserFunctions(t *testing.T) {
 }
 
 func TestSubscribeRejectsInvalidBoards(t *testing.T) {
+	t.Parallel()
+
 	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
 		t.Run(name, func(t *testing.T) {
+			t.Parallel()
 			g := NewWithT(t)
 			callback := func(int) error { return nil }
+
 			g.Expect(func() { b.Subscribe(callback) }).To(Panic())
 			g.Expect(func() {
 				b.Subscribe(callback, WithFilter(func(int) bool { return true }))
@@ -54,14 +65,18 @@ func TestSubscribeRejectsInvalidBoards(t *testing.T) {
 }
 
 func TestZeroSubscriptionControlsPanic(t *testing.T) {
+	t.Parallel()
 	g := NewWithT(t)
+
 	var sub Subscription
 	g.Expect(sub.Cancel).To(Panic())
-	g.Expect(func() { sub.Error() }).To(Panic())
+	g.Expect(func() { _ = sub.Error() }).To(Panic())
 	g.Expect(sub.ClearError).To(Panic())
 }
 
 func TestHistoryConsumersRejectInvalidKindsWithoutHoldingLocks(t *testing.T) {
+	t.Parallel()
+
 	for _, kind := range []itemKind{"", "Unexpected"} {
 		for name, consumer := range map[string]func(*Blackboard) func() []int{
 			"query": func(b *Blackboard) func() []int {
@@ -69,10 +84,12 @@ func TestHistoryConsumersRejectInvalidKindsWithoutHoldingLocks(t *testing.T) {
 			},
 			"index": func(b *Blackboard) func() []int {
 				index := b.CreateIndex(func(int) int { return 0 })
+
 				return func() []int { return index.Lookup(0) }
 			},
 		} {
 			t.Run(name+"/"+string(kind), func(t *testing.T) {
+				t.Parallel()
 				g := NewWithT(t)
 				b := NewBlackBoard()
 				read := consumer(b)
@@ -82,6 +99,7 @@ func TestHistoryConsumersRejectInvalidKindsWithoutHoldingLocks(t *testing.T) {
 				h.mu.Unlock()
 
 				g.Expect(func() { read() }).To(PanicWith(MatchRegexp("invalid history item kind")))
+
 				if !h.mu.TryLock() {
 					t.Fatal("history mutex held after invalid-kind panic")
 				}

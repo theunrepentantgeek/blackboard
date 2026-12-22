@@ -34,16 +34,21 @@ func (b *Blackboard) Open[F any](name string) (Source[F], error) {
 	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if name == "" {
 		return Source[F]{}, ErrSourceNameEmpty
 	}
+
 	if _, exists := h.sourceNames[name]; exists {
 		return Source[F]{}, ErrSourceNameInUse
 	}
+
 	if h.sourceNames == nil {
 		h.sourceNames = make(map[string]struct{})
 	}
+
 	h.sourceNames[name] = struct{}{}
+
 	return Source[F]{state: &sourceState[F]{history: h, name: name}}, nil
 }
 
@@ -57,10 +62,13 @@ func (s Source[F]) Post(fact F) error {
 	h := state.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if state.closed {
 		return ErrSourceClosed
 	}
+
 	h.append(item[F]{kind: itemKindFact, fact: fact})
+
 	return nil
 }
 
@@ -75,9 +83,11 @@ func (s Source[F]) Close() {
 	h := state.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
+
 	if state.closed {
 		return
 	}
+
 	state.closed = true
 	completion := item[F]{kind: itemKindCompletion, sourceName: state.name}
 	h.append(completion)
@@ -87,5 +97,6 @@ func (s Source[F]) validState() *sourceState[F] {
 	if s.state == nil {
 		panic("blackboard: invalid zero-value Source")
 	}
+
 	return s.state
 }
