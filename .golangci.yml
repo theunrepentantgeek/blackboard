@@ -1,0 +1,193 @@
+version: "2"
+run:
+  allow-parallel-runners: true
+linters:
+  enable:
+    - asasalint
+    - asciicheck
+    - bidichk
+    - bodyclose
+    - contextcheck
+    - copyloopvar
+    - cyclop
+    - dupl
+    - dupword
+    - durationcheck
+    - errchkjson
+    - errname
+    - errorlint
+    - exhaustive
+    - exptostd
+    - fatcontext
+    - funlen
+    - ginkgolinter
+    - gocheckcompilerdirectives
+    - gochecksumtype
+    - gocognit
+    - goconst
+    - gocritic
+    - godoclint
+    - godot
+    - godox
+    - gosec
+    - gosmopolitan
+    - iface
+    - inamedparam
+    - intrange
+    - loggercheck
+    - maintidx
+    - makezero
+    - mirror
+    - misspell
+    - modernize
+    - nakedret
+    - nestif
+    - nilaway
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - nlreturn
+    - noctx
+    - nolintlint
+    - paralleltest
+    - perfsprint
+    - prealloc
+    - predeclared
+    - protogetter
+    - reassign
+    - recvcheck
+    - revive
+    - rowserrcheck
+    - spancheck
+    - sqlclosecheck
+    - staticcheck
+    - tagliatelle
+    - testifylint
+    - thelper
+    - tparallel
+    - unconvert
+    - unparam
+    - usestdlibvars
+    - usetesting
+    - wastedassign
+    - whitespace
+    - wrapcheck
+    - wsl_v5
+    - zerologlint
+  disable:
+    - musttag # Extremely slow, at least on CI machines
+  settings:
+    iface:
+      enable:
+        - identical
+        - unusedmethod
+    goconst:
+      ignore-tests: true
+    nestif:
+      min-complexity: 10
+    gocognit:
+      min-complexity: 65
+    cyclop:
+      max-complexity: 10
+    exhaustive:
+      default-signifies-exhaustive: true
+    funlen:
+      lines: 65
+      ignore-comments: true
+    ginkgolinter:
+      suppress-len-assertion: true
+    govet:
+      disable:
+        - fieldalignment
+      enable-all: true
+    maintidx:
+      under: 30
+    nolintlint:
+      require-explanation: true
+      require-specific: true
+      allow-unused: false
+    prealloc:
+      simple: false
+      for-loops: true
+    revive:
+      enable-all-rules: true
+      rules:
+        - name: add-constant
+          disabled: true
+        - name: dot-imports
+          arguments:
+            - allowedPackages:
+                - github.com/onsi/gomega
+        - name: exported
+          disabled: true
+        - name: function-length
+          disabled: true
+        - name: line-length-limit
+          arguments:
+            - 120
+        - name: cognitive-complexity
+          arguments:
+            - 10
+        - name: unhandled-error
+          disabled: true
+    staticcheck:
+      checks:
+        - -S1002
+        - all
+    unused:
+      generated-is-used: true
+    varnamelen:
+      ignore-decls:
+        - "g *github.com/onsi/gomega/internal.Gomega"
+    custom:
+      nilaway:
+        type: module
+        description: Static analysis tool to detect potential nil panics in Go code.
+        settings:
+          include-pkgs: github.com/theunrepentantgeek/blackboard, github.com/onsi/gomega
+          exclude-test-files: "true"
+  exclusions:
+    generated: lax
+    presets:
+      - comments
+      - common-false-positives
+      - legacy
+      - std-error-handling
+    rules:
+      - linters:
+          - cyclop
+          - funlen
+          - noctx
+        path: (.+)_test\.go
+      - linters:
+          - revive
+        text: "^multiline-if-init:"
+      - linters:
+          - revive
+        path: _test\.go$
+        text: "^cognitive-complexity:" # Test scenarios use the separate gocognit limit.
+    paths:
+      - third_party$
+      - builtin$
+      - examples$
+issues:
+  max-issues-per-linter: 10
+formatters:
+  enable:
+    - gci
+    - gofmt
+  settings:
+    gci:
+      sections:
+        - standard
+        - dot
+        - alias
+        - default
+        - localmodule
+      custom-order: true
+  exclusions:
+    generated: lax
+    paths:
+      - third_party$
+      - builtin$
+      - examples$

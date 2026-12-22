@@ -212,3 +212,17 @@ retained knowledge can be reclaimed.
 
 See [package documentation](doc.go) for the full lifecycle and concurrency contract,
 and [examples](example_test.go) for queries, indexes, filtering, error recovery, and completion.
+
+## Development
+
+Open the repository in a Dev Container to use the preinstalled development
+tools, or install Go locally and run:
+
+```sh
+./dev.sh -c "task verify"
+```
+
+The wrapper installs pinned tools under `tools/` when running locally. Run
+`./dev.sh -c "task --list"` to see the available tasks. `task verify` checks
+formatting, lint, and vet, runs the Go tests, and writes JUnit results to
+`out/junit.xml`.
