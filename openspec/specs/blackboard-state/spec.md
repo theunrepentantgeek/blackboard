@@ -98,19 +98,19 @@ The board SHALL support concurrent direct and source posting, source opening and
 
 - **WHEN** `source.Post` and `source.Close` overlap
 - **THEN** the post either succeeds before closure or returns an error matching `ErrSourceClosed` without appending
-- **AND** an accepted fact precedes any boundary recorded by that closure
+- **AND** an accepted fact precedes the boundary recorded by that closure
 
 #### Scenario: Opening overlaps the final source closure
 
-- **WHEN** a fresh source opens concurrently with closure of the previous last source
-- **THEN** opening first keeps the source count above zero and records no boundary for that close
-- **AND** closing first records one boundary before the fresh source can post
+- **WHEN** a fresh named source opens concurrently with closure of another source
+- **THEN** the closing source records its own boundary regardless of which operation occurs first
+- **AND** accepted posts and boundaries appear in their shared append order
 
 #### Scenario: Direct posting overlaps source registration or closure
 
 - **WHEN** a direct post overlaps opening or closing a source of its exact type
-- **THEN** it succeeds only if no source is open at its position in the shared operation order
-- **AND** rejection returns an error matching `ErrSourcesOpen` without appending
+- **THEN** it succeeds only if no source has been registered at its position in the shared operation order
+- **AND** rejection returns an identifiable error without appending
 
 ### Requirement: Posting does not execute participant work
 
@@ -186,7 +186,7 @@ A query SHALL evaluate its predicate on the calling goroutine, once per candidat
 
 #### Scenario: A predicate posts to its own type
 
-- **WHEN** a predicate posts a new fact of the queried type through an open source or through the board when no source is open
+- **WHEN** a predicate posts a new fact of the queried type through an open source or through the board before any source is registered
 - **THEN** the post can finish without a library-induced deadlock
 - **AND** the new fact does not become a candidate in that query
 
@@ -204,7 +204,7 @@ A query SHALL evaluate its predicate on the calling goroutine, once per candidat
 
 #### Scenario: A predicate panics
 
-- **WHEN** a query predicate panics
+- **WHEN** a predicate panics
 - **THEN** the panic propagates on the calling goroutine
 - **AND** the query does not invoke its predicate on subsequent candidates
 - **AND** no library lock remains held by that query
@@ -239,9 +239,9 @@ Querying SHALL NOT remove retained facts or boundaries, advance subscription cur
 
 #### Scenario: A completed type is queried
 
-- **WHEN** the last source closes and its history is queried
+- **WHEN** a source closes and its history is queried
 - **THEN** matching retained facts are returned in append order
-- **AND** the query does not prevent direct posts or new sources from contributing later facts
+- **AND** the query does not prevent new uniquely named sources from contributing later facts
 
 #### Scenario: Repeated queries do not consume knowledge
 
@@ -257,30 +257,45 @@ Querying SHALL NOT remove retained facts or boundaries, advance subscription cur
 
 #### Scenario: Querying an empty open type does not seal it
 
-- **WHEN** an application queries a type with no facts or open sources and then directly posts a fact of that type
+- **WHEN** an application queries a type with no facts or registered sources and then directly posts a fact of that type
 - **THEN** the post succeeds and that fact is available to later queries
 
 ### Requirement: Independently owned typed sources
 
-The board SHALL expose `Open[F any]() Source[F]`. Each call SHALL synchronously register one independent open source for the exact type `F` on that board. Opening SHALL neither append a fact nor record a completion boundary. Copies of a valid source handle SHALL share one lifetime rather than register additional sources.
+The board SHALL expose named source registration for the exact type `F` on that board. Each source name MUST be non-empty and unique for that exact type and board for the board's lifetime, including after closure. Duplicate or empty names SHALL be rejected synchronously without registering a source. Opening SHALL neither append a fact nor record a completion boundary. Copies of a valid source handle SHALL share one lifetime.
 
 #### Scenario: Multiple producers register
 
-- **WHEN** two sources for the same exact type are opened on one board
+- **WHEN** two differently named sources for the same exact type are opened on one board
 - **THEN** each source can post facts independently
-- **AND** closing only one source does not record a completion boundary
+- **AND** closing either source records its own named boundary
 
 #### Scenario: Sources respect exact types and board isolation
 
-- **WHEN** a source for a defined string type is opened on one board
-- **THEN** it does not affect source accounting for `string` or `any` on that board
-- **AND** it does not affect the same defined type on another board
+- **WHEN** a named source for a defined string type is opened on one board
+- **THEN** the same name can be registered for `string` or `any` on that board
+- **AND** it can also be registered for the defined type on another board
 
 #### Scenario: Another source opens after all earlier sources close
 
-- **WHEN** all sources for `F` have closed and `Open[F]()` is called again
+- **WHEN** all sources for `F` have closed and a fresh name is registered for `F`
 - **THEN** a fresh usable source is registered without discarding history or prior boundaries
 - **AND** the closed handles remain closed
+
+#### Scenario: Source names are never reused for a type
+
+- **WHEN** the same name is registered again for the same board and exact type, whether its original source is open or closed
+- **THEN** the second registration is rejected without changing history or source state
+
+#### Scenario: An anonymous source is requested
+
+- **WHEN** an application attempts to register a source with an empty name
+- **THEN** registration is rejected without changing history or source state
+
+#### Scenario: Registrations race for one name
+
+- **WHEN** concurrent registrations request the same name for one board and exact type
+- **THEN** exactly one succeeds and all others are rejected
 
 ### Requirement: Typed posting through a source
 
@@ -304,64 +319,63 @@ The board SHALL expose `Open[F any]() Source[F]`. Each call SHALL synchronously 
 
 ### Requirement: Source closure is permanent and idempotent
 
-`Source[F]` SHALL expose `Close()` with no return value. It SHALL close only that source and unregister it exactly once. Repeated sequential or concurrent closes, including through handle copies, SHALL have no additional effect. Closing SHALL NOT discard retained history, close other sources, cancel subscriptions, or prevent new sources from opening.
+`Source[F]` SHALL expose `Close()` with no return value. It SHALL close only that source and record its named boundary exactly once. Repeated sequential or concurrent closes, including through handle copies, SHALL have no additional effect. Closing SHALL NOT discard retained history, release the name for reuse, close other sources, cancel subscriptions, or prevent new differently named sources from opening.
 
 #### Scenario: Copies close the same source
 
 - **WHEN** copies of one source are closed concurrently
-- **THEN** that source is unregistered exactly once
-- **AND** other sources' registrations remain unchanged
+- **THEN** that source records exactly one named boundary
+- **AND** other sources remain unchanged
 
 #### Scenario: An old source is closed again during a later lifetime
 
-- **WHEN** a source closes, a fresh source opens, and the old handle is closed again
+- **WHEN** a source closes, a fresh differently named source opens, and the old handle is closed again
 - **THEN** the fresh source remains registered and usable
 - **AND** the repeated close records no additional boundary
 
-### Requirement: Last-source closure records an ordered boundary
+### Requirement: Each named source closure records an ordered boundary
 
-Each transition from one open source to zero open sources for an exact type SHALL append exactly one completion boundary to that type's history. A boundary SHALL follow all facts accepted before that transition and precede later facts and boundaries. Reopening SHALL NOT remove or suppress recorded boundaries. Zero sources without such a transition SHALL NOT imply a boundary.
+The first closure of each source SHALL append exactly one completion boundary carrying its name to its exact-type history, regardless of other open sources. The boundary SHALL follow all facts accepted before that closure and precede later facts and boundaries. No boundary SHALL be inferred merely from having zero open sources.
 
-#### Scenario: The final source closes
+#### Scenario: One source closes while another remains open
 
-- **WHEN** the last open source for `F` closes after successful posts
-- **THEN** one boundary is retained after those facts
-- **AND** existing and future subscriptions can observe that boundary
+- **WHEN** source `static` closes while source `dynamic` for the same type remains open
+- **THEN** a boundary named `static` is retained
+- **AND** `dynamic` remains able to post and eventually records its own boundary
 
-#### Scenario: An empty source lifetime completes
+#### Scenario: An empty source completes
 
-- **WHEN** a source opens and closes without posting any facts and no other sources for its type are open
-- **THEN** one completion boundary is retained
-
-#### Scenario: No source has ever opened
-
-- **WHEN** a board has zero sources for `F`, including after direct posts only
-- **THEN** that condition alone records no completion boundary
+- **WHEN** a source opens and closes without posting any facts
+- **THEN** one boundary with its name is retained
 
 #### Scenario: A new source opens before a subscriber catches up
 
-- **WHEN** the last source closes and a new source opens and posts before a subscription reaches the recorded boundary
-- **THEN** the subscription observes earlier facts, that boundary, and the new fact in that order
+- **WHEN** a source closes and a different named source opens and posts before a subscription reaches the recorded boundary
+- **THEN** the subscription observes earlier facts, the named boundary, and the new fact in that order
 
-### Requirement: Direct posting rejects active sources
+#### Scenario: No source has ever opened
 
-The package SHALL expose `ErrSourcesOpen`. `board.Post[F]` SHALL return an error matching it through `errors.Is` without appending whenever any source for `F` is open on that board. With no open sources, direct posting SHALL append normally, including before the first source lifetime and after any boundary. Direct posts SHALL NOT record completion boundaries.
+- **WHEN** no source has been registered for a type, including after direct posts only
+- **THEN** that condition alone records no completion boundary
+
+### Requirement: Direct posting rejects registered sources
+
+Direct `board.Post[F]` SHALL fail without appending once any source for `F` has been successfully registered on that board, including after all sources close. Before the first registration, direct posting SHALL append normally and SHALL NOT record completion boundaries. Rejection SHALL return an error identifiable through `errors.Is`.
 
 #### Scenario: A direct post conflicts with an open source
 
-- **WHEN** an application calls `board.Post[F]` while one or more sources for `F` are open
-- **THEN** the call returns an error matching `ErrSourcesOpen`
+- **WHEN** an application calls `board.Post[F]` after a source for `F` has opened
+- **THEN** the call returns the identifiable direct-post rejection error
 - **AND** no rejected fact is retained
 
-#### Scenario: Direct posting resumes when all sources close
+#### Scenario: Direct posting remains blocked after closure
 
-- **WHEN** the last source closes and a direct post occurs before another source opens
-- **THEN** the post succeeds after the retained boundary
-- **AND** the post does not create an additional boundary
+- **WHEN** all registered sources for `F` have closed and an application directly posts `F`
+- **THEN** the call returns the identifiable direct-post rejection error without appending
 
 #### Scenario: Other types and boards remain independent
 
-- **WHEN** a source for `F` is open on one board and a direct post targets a different exact type or a different board
+- **WHEN** a source for `F` is registered on one board and a direct post targets a different exact type or a different board
 - **THEN** that source does not cause the post to be rejected
 
 ### Requirement: Invalid source use fails synchronously
