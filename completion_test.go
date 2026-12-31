@@ -26,11 +26,11 @@ func TestEachSourceClosureRecordsBoundary(t *testing.T) {
 			WhenComplete(func(_ string) { completions++ }))
 		defer sub.Cancel()
 
-		first.Close()
+		first.Complete()
 		synctest.Wait()
 		g.Expect(completions).To(Equal(1))
-		first.Close()
-		second.Close()
+		first.Complete()
+		second.Complete()
 		synctest.Wait()
 		g.Expect(completions).To(Equal(2))
 	})
@@ -56,9 +56,9 @@ func TestNamedCompletionsReplayInOrder(t *testing.T) {
 		second, err := b.Open[int]("second")
 		g.Expect(err).To(Succeed())
 		g.Expect(first.Post(1)).To(Succeed())
-		first.Close()
+		first.Complete()
 		g.Expect(second.Post(2)).To(Succeed())
-		second.Close()
+		second.Complete()
 
 		late := b.Subscribe(func(value int) error {
 			replay = append(replay, strconv.Itoa(value))
@@ -70,6 +70,99 @@ func TestNamedCompletionsReplayInOrder(t *testing.T) {
 		synctest.Wait()
 		g.Expect(live).To(Equal([]string{"1", "first", "2", "second"}))
 		g.Expect(replay).To(Equal(live))
+	})
+}
+
+func TestSourceCancellationDeliversLiveAndReplayedOutcomes(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+
+		subscribe := func(events *[]string) Subscription {
+			return b.Subscribe(func(fact string) error {
+				*events = append(*events, fact)
+
+				return nil
+			}, WithFilter(func(fact string) bool { return fact != "skip" }),
+				WhenComplete(func(name string) { *events = append(*events, "completed "+name) }),
+				WhenCancelled(func(name string) { *events = append(*events, "canceled "+name) }),
+				AfterCancelation(func() { *events = append(*events, "shutdown") }))
+		}
+
+		var live, replay []string
+
+		sub := subscribe(&live)
+		defer sub.Cancel()
+
+		synctest.Wait()
+
+		first, err := b.Open[string]("first")
+		g.Expect(err).To(Succeed())
+		second, err := b.Open[string]("second")
+		g.Expect(err).To(Succeed())
+		empty, err := b.Open[string]("empty")
+		g.Expect(err).To(Succeed())
+
+		g.Expect(first.Post("partial result")).To(Succeed())
+		first.Cancel()
+		synctest.Wait()
+		g.Expect(live).To(Equal([]string{"partial result", "canceled first"}))
+
+		g.Expect(second.Post("result")).To(Succeed())
+		g.Expect(second.Post("skip")).To(Succeed())
+		second.Complete()
+		empty.Cancel()
+
+		late := subscribe(&replay)
+		defer late.Cancel()
+
+		synctest.Wait()
+
+		want := []string{"partial result", "canceled first", "result", "completed second", "canceled empty"}
+		g.Expect(live).To(Equal(want))
+		g.Expect(replay).To(Equal(want))
+
+		sub.Cancel()
+		synctest.Wait()
+		g.Expect(live).To(HaveLen(len(want) + 1))
+		g.Expect(live[len(want)]).To(Equal("shutdown"))
+	})
+}
+
+func TestSourceCancellationWaitsForEarlierError(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		source, err := b.Open[int]("producer")
+		g.Expect(err).To(Succeed())
+
+		failure := errors.New("paused")
+
+		var resumed, stopped []string
+
+		sub := b.Subscribe(func(int) error { return failure },
+			WhenCancelled(func(name string) { resumed = append(resumed, name) }))
+		defer sub.Cancel()
+
+		peer := b.Subscribe(func(int) error { return failure },
+			WhenCancelled(func(name string) { stopped = append(stopped, name) }))
+		defer peer.Cancel()
+
+		g.Expect(source.Post(1)).To(Succeed())
+		source.Cancel()
+		synctest.Wait()
+		g.Expect(sub.Error()).To(MatchError(failure))
+		g.Expect(peer.Error()).To(MatchError(failure))
+		g.Expect(resumed).To(BeEmpty())
+		g.Expect(stopped).To(BeEmpty())
+
+		peer.Cancel()
+		sub.ClearError()
+		synctest.Wait()
+		g.Expect(resumed).To(Equal([]string{"producer"}))
+		g.Expect(stopped).To(BeEmpty())
 	})
 }
 
@@ -96,13 +189,13 @@ func TestCompletionReplaysEveryBoundary(t *testing.T) {
 		first := openTestSource[int](b)
 		g.Expect(first.Post(1)).To(Succeed())
 		<-entered
-		first.Close()
+		first.Complete()
 
 		second := openTestSource[int](b)
 		g.Expect(second.Post(2)).To(Succeed())
-		second.Close()
-		openTestSource[int](b).Close()
-		openTestSource[int](b).Close()
+		second.Complete()
+		openTestSource[int](b).Complete()
+		openTestSource[int](b).Complete()
 
 		late := b.Subscribe(func(value int) error {
 			replay = append(replay, value)
@@ -144,7 +237,7 @@ func TestCompletionDoesNotInferBoundaryFromIdleTail(t *testing.T) {
 
 				synctest.Wait()
 				g.Expect(completions).To(BeZero())
-				source.Close()
+				source.Complete()
 				synctest.Wait()
 				g.Expect(completions).To(Equal(1))
 			})
@@ -159,11 +252,11 @@ func TestCompletionPreservesNilFacts(t *testing.T) {
 		b := NewBlackBoard()
 		source := openTestSource[any](b)
 		g.Expect(source.Post(nil)).To(Succeed())
-		source.Close()
-		openTestSource[any](b).Close()
+		source.Complete()
+		openTestSource[any](b).Complete()
 
 		fresh := openTestSource[any](b)
-		defer fresh.Close()
+		defer fresh.Cancel()
 
 		g.Expect(fresh.Post(nil)).To(Succeed())
 
@@ -213,7 +306,7 @@ func TestCompletionDrainsBeforeNotification(t *testing.T) {
 		g.Expect(completions).To(BeZero())
 		g.Expect(source.Post(2)).To(Succeed())
 		<-entered
-		source.Close()
+		source.Complete()
 		synctest.Wait()
 
 		beforeRelease := completions
@@ -223,7 +316,7 @@ func TestCompletionDrainsBeforeNotification(t *testing.T) {
 		g.Expect(beforeRelease).To(BeZero())
 		g.Expect(got).To(Equal([]int{1, 2}))
 		g.Expect(completions).To(Equal(1))
-		source.Close()
+		source.Complete()
 		sub.ClearError()
 		sub.Cancel()
 		synctest.Wait()
@@ -260,7 +353,7 @@ func TestCompletionLateAndEmptyHistory(t *testing.T) {
 				}
 
 				if tc.late {
-					source.Close()
+					source.Complete()
 				}
 
 				var got, examined []int
@@ -283,7 +376,7 @@ func TestCompletionLateAndEmptyHistory(t *testing.T) {
 
 				if !tc.late {
 					g.Expect(completions).To(BeZero())
-					source.Close()
+					source.Complete()
 					synctest.Wait()
 				}
 
@@ -311,13 +404,13 @@ func TestCompletionWithoutNotificationContinues(t *testing.T) {
 		})
 		defer sub.Cancel()
 
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))
 
 		source := openTestSource[int](b)
 		g.Expect(source.Post(2)).To(Succeed())
-		source.Close()
+		source.Complete()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1, 2}))
 	})
@@ -348,7 +441,7 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 				}
 
 				if tc.late {
-					source.Close()
+					source.Complete()
 				}
 
 				failure := errors.New("cannot process final entry")
@@ -378,11 +471,11 @@ func TestCompletionWaitsForFinalErrorClearance(t *testing.T) {
 				defer sub.Cancel()
 
 				synctest.Wait()
-				source.Close()
+				source.Complete()
 
 				later := openTestSource[int](b)
 				g.Expect(later.Post(3)).To(Succeed())
-				later.Close()
+				later.Complete()
 				synctest.Wait()
 				g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 				g.Expect(got).To(Equal([]int{1}))
@@ -414,7 +507,7 @@ func TestRetainedBoundariesFollowErrorHandlerDecisions(t *testing.T) {
 				for _, value := range []string{"first", "second"} {
 					source := openTestSource[string](b)
 					g.Expect(source.Post(value)).To(Succeed())
-					source.Close()
+					source.Complete()
 				}
 
 				var events []string
@@ -493,7 +586,7 @@ func TestCompletionDoesNotBlockPeer(t *testing.T) {
 		}, WhenComplete(func(_ string) { fastCompletions++ }))
 		defer fast.Cancel()
 
-		source.Close()
+		source.Complete()
 		synctest.Wait()
 
 		fastBeforeRelease, slowBeforeRelease := fastCompletions, slowCompletions
@@ -555,9 +648,9 @@ func TestCompletionSuppressedByCancel(t *testing.T) {
 				// Keep an idle worker from admitting completion before cancellation.
 				if phase == "idle" {
 					sub.Cancel()
-					source.Close()
+					source.Complete()
 				} else {
-					source.Close()
+					source.Complete()
 					sub.Cancel()
 				}
 
@@ -605,7 +698,7 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 
 			finished++
 		}), AfterCancelation(func() { shutdown = append(shutdown, finished) }))
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
 
@@ -626,7 +719,7 @@ func TestCancelDuringCompletionCallback(t *testing.T) {
 		synctest.Wait()
 		sub.Cancel()
 		sub.ClearError()
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		synctest.Wait()
 		g.Expect(started).To(Equal(1))
 		g.Expect(finished).To(Equal(1))
@@ -673,7 +766,7 @@ func TestCompletionConcurrentPostAndSubscribe(t *testing.T) {
 		for range 10 {
 			work.Go(func() {
 				<-start
-				source.Close()
+				source.Complete()
 			})
 		}
 
@@ -713,7 +806,7 @@ func TestCompletionCallbackReentrant(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 		g.Expect(b.Post(1)).To(Succeed())
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 
 		ready := make(chan struct{})
 
@@ -740,7 +833,7 @@ func TestCompletionCallbackReentrant(t *testing.T) {
 
 			fresh := openTestSource[int](b)
 			sourcePost = fresh.Post(2)
-			fresh.Close()
+			fresh.Complete()
 
 			acceptedPost = b.Post("done")
 			late = b.Subscribe(func(value int) error {
@@ -748,7 +841,7 @@ func TestCompletionCallbackReentrant(t *testing.T) {
 
 				return nil
 			}, WhenComplete(func(_ string) { replayCompletions++ }))
-			openTestSource[string](b).Close()
+			openTestSource[string](b).Complete()
 			otherSub = b.Subscribe(func(value string) error {
 				other = append(other, value)
 
@@ -803,7 +896,7 @@ func TestCompletionCallbackSerializesReentrantLifetime(t *testing.T) {
 			if completions == 1 {
 				fresh := openTestSource[int](b)
 				postError = fresh.Post(2)
-				fresh.Close()
+				fresh.Complete()
 
 				snapshot = b.Query(func(int) bool { return true })
 
@@ -822,7 +915,7 @@ func TestCompletionCallbackSerializesReentrantLifetime(t *testing.T) {
 		}, WhenComplete(func(_ string) { peerEvents = append(peerEvents, -1) }))
 		defer peer.Cancel()
 
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		<-entered
 		synctest.Wait()
 		g.Expect(postError).To(Succeed())

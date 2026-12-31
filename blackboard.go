@@ -29,7 +29,7 @@ func NewBlackBoard() *Blackboard {
 // Posting uses ordinary Go assignment: referenced data is not deep-copied.
 // Callers must synchronize subsequent mutation of shared referenced data.
 // Post returns ErrSourcesOpen without appending once any source for F has been
-// registered. Before that, direct posting creates no completion boundary.
+// registered. Before that, direct posting creates no source boundary.
 // Post is safe for concurrent use with all board and source operations.
 func (b *Blackboard) Post[F any](fact F) error {
 	h := b.history[F]()
@@ -47,7 +47,7 @@ func (b *Blackboard) Post[F any](fact F) error {
 
 // All returns a slice containing all retained facts of the exact type argument F
 // at the time of the snapshot, in append order with duplicates preserved across
-// source lifetimes. Completion boundaries are not returned.
+// source lifetimes. Source completion and cancellation boundaries are not returned.
 // The result has independent slice storage, but referenced data is not deep-copied.
 // Callers must synchronize mutation of shared referenced data.
 // All does not consume history or change subscription progress.
@@ -59,7 +59,7 @@ func (b *Blackboard) All[F any]() []F {
 
 // Query returns matching retained entries of the exact type argument F,
 // preserving append order and duplicates across source lifetimes.
-// Completion boundaries are neither returned nor passed to predicate.
+// Source completion and cancellation boundaries are neither returned nor passed to predicate.
 // It copies candidates under the history lock, then evaluates predicate once per
 // candidate, serially on the calling goroutine, outside library locks.
 // Posts after the snapshot are excluded, including posts made by predicate.
@@ -115,8 +115,9 @@ func (b *Blackboard) history[F any]() *history[F] {
 type itemKind string
 
 const (
-	itemKindFact       itemKind = "Fact"
-	itemKindCompletion itemKind = "Completion"
+	itemKindFact         itemKind = "Fact"
+	itemKindCompletion   itemKind = "Completion"
+	itemKindCancellation itemKind = "Cancellation"
 )
 
 type item[F any] struct {
@@ -141,7 +142,7 @@ func (h *history[F]) snapshotFacts() []F {
 		switch entry.kind {
 		case itemKindFact:
 			facts = append(facts, entry.fact)
-		case itemKindCompletion:
+		case itemKindCompletion, itemKindCancellation:
 		default:
 			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
 		}

@@ -50,15 +50,15 @@ func (b *Blackboard) CreateIndex[F any, K comparable](keyFn func(F) K) *Index[F,
 }
 
 // Lookup returns every retained fact whose key equals key, in append order and
-// preserving duplicates across source lifetimes. Completion boundaries are
-// neither passed to the key function nor returned. When nothing matches, the
-// result has length zero.
+// preserving duplicates across source lifetimes. Source completion and
+// cancellation boundaries are neither passed to the key function nor returned.
+// When nothing matches, the result has length zero.
 //
 // Each call captures a fixed snapshot of history: facts accepted before the call
 // begins are included, posts that overlap the capture are included at most
 // once, and later posts are excluded until a subsequent call. An empty result
 // describes only that snapshot; it does not mean producers have finished. Use
-// source completion boundaries to establish that.
+// source outcome notifications to observe individual producer lifetimes.
 //
 // The result has independent slice storage, but referenced data is shared with
 // posted values; callers must synchronize its mutation.
@@ -123,7 +123,7 @@ func (i *Index[F, K]) catchUp() {
 		case itemKindFact:
 			key := i.keyFn(entry.fact)
 			i.entries[key] = append(i.entries[key], entry.fact)
-		case itemKindCompletion:
+		case itemKindCompletion, itemKindCancellation:
 		default:
 			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
 		}

@@ -14,6 +14,7 @@ type config struct {
 	factType         reflect.Type
 	filter           any
 	whenComplete     func(string)
+	whenCancelled    func(string)
 	onError          func(error) ErrorResult
 	afterCancelation func()
 }
@@ -30,10 +31,10 @@ const (
 	ContinueSubscription ErrorResult = "Continue"
 )
 
-// WithFilter processes an entry only when predicate accepts it.
-// The predicate runs once per entry, before its callback, on the same worker.
-// Rejected entries advance only this subscription; retained history is unchanged.
-// Completion boundaries are never passed to or suppressed by the predicate.
+// WithFilter processes a fact only when predicate accepts it.
+// The predicate runs once per fact, before its callback, on the same worker.
+// Rejected facts advance only this subscription; retained history is unchanged.
+// Source boundaries are never passed to or suppressed by the predicate.
 // A nil predicate panics synchronously. A predicate for a different exact fact
 // type causes Subscribe to panic synchronously, even if a later option replaces it.
 func WithFilter[F any](predicate func(F) bool) SubscriptionOption {
@@ -52,13 +53,14 @@ func WithFilter[F any](predicate func(F) bool) SubscriptionOption {
 	}
 }
 
-// WhenComplete configures a callback for every retained source closure boundary,
-// passing its name, including historical replay and empty lifetimes.
+// WhenComplete configures a callback that receives the name of every
+// successfully completed source of the subscribed type on the board,
+// including historical replay and empty lifetimes.
 // It runs serially on the subscription's worker outside library locks, after
 // earlier fact callbacks return and their errors are handled or cleared.
 // The subscription continues afterward until explicitly canceled: a boundary
-// does not permit permanent output closure. Cancellation suppresses notifications
-// unless already admitted.
+// does not permit permanent output closure. Canceling the subscription suppresses
+// notifications unless already admitted.
 // A nil callback panics synchronously. WhenComplete and WhenAllSourcesComplete
 // are alternatives; the last completion option wins.
 func WhenComplete(callback func(string)) SubscriptionOption {
@@ -71,12 +73,29 @@ func WhenComplete(callback func(string)) SubscriptionOption {
 	}
 }
 
+// WhenCancelled configures a callback that receives the name of every canceled
+// source of the subscribed type on the board, including historical replay and
+// empty lifetimes. Like WhenComplete, it runs serially on the subscription's
+// worker outside library locks after earlier facts and errors are processed.
+// It does not notify of subscription shutdown or stop delivery.
+// A nil callback panics synchronously. The last WhenCancelled option wins,
+// independently of the completion option.
+func WhenCancelled(callback func(string)) SubscriptionOption {
+	if callback == nil {
+		panic("blackboard: nil source cancellation callback")
+	}
+
+	return func(c *config) {
+		c.whenCancelled = callback
+	}
+}
+
 // WhenAllSourcesComplete invokes callback once after all named sources have
-// completed for this subscription. Other sources may still post or open, and
-// all facts remain eligible for delivery. The subscription remains active.
-// The names form a set and need not include every source for the type.
-// A misspelled name or one no source will ever use is a programming error:
-// the callback will never run. Sources can be registered after subscribing.
+// completed successfully for this subscription. The names form a set and need
+// not include every source of the subscribed type. Sources can be registered
+// after subscribing, but if any named source is canceled or never completes,
+// the callback will not run. Use WhenCancelled to observe source cancellations.
+// The subscription remains active and all facts remain eligible for delivery.
 // It panics synchronously for a nil callback, no names, or an empty name.
 // This and WhenComplete are alternatives; the last completion option wins.
 func WhenAllSourcesComplete(callback func(), names ...string) SubscriptionOption {
@@ -138,7 +157,7 @@ func OnError(handler func(error) ErrorResult) SubscriptionOption {
 // subscription finishes processing, including all admitted work and resulting
 // error handling. It runs on the subscription's worker outside library locks
 // and can begin before an external call to Cancel returns. It does not run at
-// source completion or on abnormal worker exit.
+// source completion or cancellation, or on abnormal worker exit.
 // Callbacks must not wait for their own cancellation notification.
 // A nil callback panics synchronously.
 func AfterCancelation(callback func()) SubscriptionOption {

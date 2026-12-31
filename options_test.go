@@ -184,11 +184,37 @@ func TestWhenCompleteLastOptionWins(t *testing.T) {
 			WhenComplete(func(_ string) { last++ }))
 		defer sub.Cancel()
 
-		openTestSource[int](b).Close()
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
+		openTestSource[int](b).Complete()
 		synctest.Wait()
 		g.Expect(first).To(BeZero())
 		g.Expect(last).To(Equal(2))
+	})
+}
+
+func TestWhenCancelledRejectsNilSynchronously(t *testing.T) {
+	t.Parallel()
+	NewWithT(t).Expect(func() { WhenCancelled(nil) }).To(Panic())
+}
+
+func TestWhenCancelledLastOptionWinsIndependently(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+
+		var events []string
+
+		sub := b.Subscribe(func(int) error { return nil },
+			WhenCancelled(func(string) { events = append(events, "replaced") }),
+			WhenComplete(func(string) { events = append(events, "completed") }),
+			WhenCancelled(func(string) { events = append(events, "canceled") }))
+		defer sub.Cancel()
+
+		openTestSource[int](b).Cancel()
+		openTestSource[int](b).Complete()
+		synctest.Wait()
+		g.Expect(events).To(Equal([]string{"canceled", "completed"}))
 	})
 }
 
@@ -211,7 +237,7 @@ func TestAfterCancelationLastOptionWinsAndOnlyNotifiesOnCancel(t *testing.T) {
 			AfterCancelation(func() { events = append(events, "canceled") }))
 		defer sub.Cancel()
 
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		synctest.Wait()
 		g.Expect(events).To(Equal([]string{"boundary"}))
 		sub.Cancel()

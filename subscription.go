@@ -22,6 +22,7 @@ type subscriptionState[F any] struct {
 	callback         func(F) error
 	filter           func(F) bool
 	whenComplete     func(string)
+	whenCancelled    func(string)
 	onError          func(error) ErrorResult
 	afterCancelation func()
 	wake             chan struct{}
@@ -33,14 +34,14 @@ type subscriptionState[F any] struct {
 // Subscribe starts asynchronous, serial processing of all retained and future
 // facts posted under the exact type argument F. Historical processing does
 // not require another post, and can begin before Subscribe returns.
-// Each retained completion boundary passes its source name to the optional
-// completion callback after earlier facts and errors are processed. A
-// WhenAllSourcesComplete option instead waits for its requested subset.
-// Boundaries do not terminate the
-// subscription; its owner must call Cancel, including after completion callbacks.
-// Options configure filtering, completion, error handling, and cancellation
-// notification. By default every entry is eligible for delivery and callback
-// errors pause processing.
+// Each retained source boundary passes its name to the matching optional
+// WhenComplete or WhenCancelled callback after earlier facts and errors are
+// processed. WhenAllSourcesComplete is an alternative to WhenComplete that
+// waits for successful completion of the requested subset. Boundaries do not
+// terminate the subscription; its owner must call Cancel.
+// Options also configure filtering, error handling, and shutdown notification.
+// By default all facts are eligible for delivery and fact callback errors pause
+// processing.
 // A nil callback, nil option, mismatched filter type, or invalid board panics
 // synchronously without starting a worker.
 func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...SubscriptionOption) Subscription {
@@ -77,6 +78,7 @@ func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...Subscri
 		callback:         callback,
 		filter:           filter,
 		whenComplete:     cfg.whenComplete,
+		whenCancelled:    cfg.whenCancelled,
 		onError:          cfg.onError,
 		afterCancelation: cfg.afterCancelation,
 		wake:             make(chan struct{}, 1),
@@ -93,10 +95,10 @@ func (b *Blackboard) Subscribe[F any](callback func(F) error, options ...Subscri
 }
 
 // Cancel permanently stops the subscription without waiting for user code.
-// A fact or completion callback admitted before cancellation can finish.
+// A fact or source outcome callback admitted before cancellation can finish.
 // Admission is its logical start, even if scheduling delays entry into user code.
 // An admitted fact callback still invokes its error handler if it fails.
-// No later fact or completion callback is admitted. Cancel is idempotent
+// No later fact or source outcome callback is admitted. Cancel is idempotent
 // and safe to call from a callback or error handler. It does not wait for an
 // AfterCancelation callback.
 func (s Subscription) Cancel() {
@@ -174,6 +176,7 @@ func (s *subscriptionState[F]) run() {
 		s.callback = nil
 		s.filter = nil
 		s.whenComplete = nil
+		s.whenCancelled = nil
 		s.onError = nil
 		s.afterCancelation = nil
 	}()
@@ -220,6 +223,12 @@ func (s *subscriptionState[F]) deliver(entry item[F]) bool {
 	case itemKindCompletion:
 		if s.whenComplete != nil {
 			s.whenComplete(entry.sourceName)
+		}
+
+		return true
+	case itemKindCancellation:
+		if s.whenCancelled != nil {
+			s.whenCancelled(entry.sourceName)
 		}
 
 		return true

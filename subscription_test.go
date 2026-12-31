@@ -206,7 +206,7 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 		g.Expect(source.Post(1)).To(Succeed())
 		<-entered
 		g.Expect(source.Post(2)).To(Succeed())
-		source.Close()
+		source.Complete()
 
 		canceled := make(chan struct{})
 
