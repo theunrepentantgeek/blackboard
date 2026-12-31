@@ -12,9 +12,9 @@ func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
-		g.Expect(b.Post(3)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
+		b.Post(3)
 
 		var examined, accepted []int
 
@@ -32,8 +32,8 @@ func TestFilterAppliesOnceToHistoricalAndLiveEntries(t *testing.T) {
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1, 2, 3}))
 		g.Expect(accepted).To(Equal([]int{2}))
-		g.Expect(b.Post(4)).To(Succeed())
-		g.Expect(b.Post(5)).To(Succeed())
+		b.Post(4)
+		b.Post(5)
 
 		peer, all := capture[int](b)
 		defer peer.Cancel()
@@ -77,9 +77,9 @@ func TestFilterAndCallbackAreSerial(t *testing.T) {
 		}))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-filterEntered
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(2)
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1}))
 		g.Expect(got).To(BeEmpty())
@@ -101,10 +101,7 @@ func TestFilterCanPostReentrantly(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
 
-		var (
-			got     []int
-			postErr error
-		)
+		var got []int
 
 		sub := b.Subscribe(func(value int) error {
 			got = append(got, value)
@@ -112,16 +109,15 @@ func TestFilterCanPostReentrantly(t *testing.T) {
 			return nil
 		}, WithFilter(func(value int) bool {
 			if value == 1 {
-				postErr = b.Post(2)
+				b.Post(2)
 			}
 
 			return value == 2
 		}))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		synctest.Wait()
-		g.Expect(postErr).To(Succeed())
 		g.Expect(got).To(Equal([]int{2}))
 	})
 }
@@ -146,7 +142,7 @@ func TestCancelWhileFilterIsActive(t *testing.T) {
 
 			return true
 		}), AfterCancelation(func() { notifications++ }))
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-entered
 		sub.Cancel()
 		synctest.Wait()

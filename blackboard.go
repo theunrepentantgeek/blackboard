@@ -7,8 +7,8 @@ import (
 	"sync"
 )
 
-// ErrSourcesOpen is returned by direct posting after a source for the exact
-// type has been registered, even if all sources have closed.
+// ErrSourcesOpen is the panic value for direct posting after a source for the
+// exact type has been registered, even if all sources have closed.
 var ErrSourcesOpen = errors.New("blackboard: fact type has registered sources")
 
 // Blackboard retains typed knowledge for one application-defined cause.
@@ -28,21 +28,20 @@ func NewBlackBoard() *Blackboard {
 // Facts are retained for the board's lifetime without eviction or persistence.
 // Posting uses ordinary Go assignment: referenced data is not deep-copied.
 // Callers must synchronize subsequent mutation of shared referenced data.
-// Post returns ErrSourcesOpen without appending once any source for F has been
+// Post panics with ErrSourcesOpen without appending once any source for F has been
 // registered. Before that, direct posting creates no source boundary.
-// Post is safe for concurrent use with all board and source operations.
-func (b *Blackboard) Post[F any](fact F) error {
+// A post ordered after a concurrent registration for F also panics.
+// An invalid board panics synchronously.
+func (b *Blackboard) Post[F any](fact F) {
 	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if len(h.sourceNames) != 0 {
-		return ErrSourcesOpen
+		panic(ErrSourcesOpen)
 	}
 
 	h.append(item[F]{kind: itemKindFact, fact: fact})
-
-	return nil
 }
 
 // All returns a slice containing all retained facts of the exact type argument F

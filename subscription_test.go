@@ -14,16 +14,16 @@ func TestSubscribeReplaysHistoryAndContinuesLive(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		sub, got := capture[int](b)
 		defer sub.Cancel()
 
 		synctest.Wait()
 		g.Expect(*got).To(Equal([]int{1, 2}))
-		g.Expect(b.Post(3)).To(Succeed())
-		g.Expect(b.Post(4)).To(Succeed())
+		b.Post(3)
+		b.Post(4)
 		synctest.Wait()
 		g.Expect(*got).To(Equal([]int{1, 2, 3, 4}))
 		sub.Cancel()
@@ -47,12 +47,12 @@ func TestSubscribeMatchesExactTypesAndNilValues(t *testing.T) {
 		other := NewBlackBoard()
 		value := new(int)
 
-		g.Expect(b.Post("string")).To(Succeed())
-		g.Expect(b.Post(clue("defined"))).To(Succeed())
-		g.Expect(b.Post[any](value)).To(Succeed())
-		g.Expect(b.Post[any](nil)).To(Succeed())
-		g.Expect(b.Post[*int](nil)).To(Succeed())
-		g.Expect(other.Post("other cause")).To(Succeed())
+		b.Post("string")
+		b.Post(clue("defined"))
+		b.Post[any](value)
+		b.Post[any](nil)
+		b.Post[*int](nil)
+		other.Post("other cause")
 
 		strings, gotStrings := capture[string](b)
 		defer strings.Cancel()
@@ -94,16 +94,14 @@ func TestSubscribeConcurrentRegistrationAndPosting(t *testing.T) {
 			})
 		}
 
-		postErrors := make([]error, 100)
-
-		want := make([]int, len(postErrors))
-		for i := range postErrors {
+		want := make([]int, 100)
+		for i := range want {
 			want[i] = i
 
 			work.Go(func() {
 				<-start
 
-				postErrors[i] = b.Post(i)
+				b.Post(i)
 			})
 		}
 
@@ -115,8 +113,6 @@ func TestSubscribeConcurrentRegistrationAndPosting(t *testing.T) {
 		}
 
 		synctest.Wait()
-
-		g.Expect(postErrors).To(HaveEach(Succeed()))
 
 		for i, result := range results {
 			g.Expect(*result).To(Equal(*results[0]), "subscriber %d append order", i)
@@ -160,7 +156,7 @@ func TestCancelIdleSubscriptionAndCopiedHandle(t *testing.T) {
 		}
 
 		callers.Wait()
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		synctest.Wait()
 		g.Expect(notifications).To(Equal(1))
 		g.Expect(got).To(BeEmpty())
@@ -203,9 +199,9 @@ func TestCancelDoesNotWaitForActiveCallback(t *testing.T) {
 		}))
 		defer sub.Cancel()
 
-		g.Expect(source.Post(1)).To(Succeed())
+		source.Post(1)
 		<-entered
-		g.Expect(source.Post(2)).To(Succeed())
+		source.Post(2)
 		source.Complete()
 
 		canceled := make(chan struct{})
@@ -231,8 +227,8 @@ func TestCallbackCanCancelItsOwnSubscription(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		ready := make(chan struct{})
 
@@ -279,8 +275,8 @@ func TestCallbackErrorPausesSubscription(t *testing.T) {
 		defer sub.Cancel()
 
 		g.Expect(sub.Error()).To(Succeed())
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 		g.Expect(got).To(Equal([]int{1}))
@@ -313,16 +309,17 @@ func TestSlowParticipantDoesNotBlockPostingOrPeer(t *testing.T) {
 		fast, fastValues := capture[int](b)
 		defer fast.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-entered
 
-		posted := make(chan error, 1)
+		posted := make(chan struct{})
 
 		go func() {
-			posted <- b.Post(2)
+			b.Post(2)
+			close(posted)
 		}()
 
-		g.Expect(<-posted).To(Succeed())
+		<-posted
 		synctest.Wait()
 		g.Expect(*fastValues).To(Equal([]int{1, 2}))
 		g.Expect(slowValues).To(Equal([]int{1}))
@@ -353,15 +350,15 @@ func TestSubscribeWakesAtIdleBoundaries(t *testing.T) {
 		defer sub.Cancel()
 
 		synctest.Wait()
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-entered
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(2)
 		close(release)
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1, 2}))
 
 		for i := 3; i <= 20; i++ {
-			g.Expect(b.Post(i)).To(Succeed())
+			b.Post(i)
 			synctest.Wait()
 			g.Expect(got).To(HaveLen(i), "idle wakeup %d", i)
 			g.Expect(got[i-1]).To(Equal(i))
@@ -384,10 +381,7 @@ func TestCallbackCanPostSubscribeAndInspectItsHandle(t *testing.T) {
 		sub = b.Subscribe(func(value int) error {
 			got = append(got, value)
 			if value == 1 {
-				if err := b.Post(2); err != nil {
-					return err
-				}
-
+				b.Post(2)
 				nested, replay = capture[int](b)
 
 				if err := sub.Error(); err != nil {
@@ -399,7 +393,7 @@ func TestCallbackCanPostSubscribeAndInspectItsHandle(t *testing.T) {
 		})
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		synctest.Wait()
 		nested.Cancel()
 		g.Expect(sub.Error()).To(Succeed())

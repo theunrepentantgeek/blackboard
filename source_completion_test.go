@@ -18,9 +18,9 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 		g.Expect(err).To(Succeed())
 		other, err := b.Open[int]("other")
 		g.Expect(err).To(Succeed())
-		g.Expect(static.Post(1)).To(Succeed())
+		static.Post(1)
 		static.Complete()
-		g.Expect(other.Post(2)).To(Succeed())
+		other.Post(2)
 
 		names := []string{"static", "dynamic", "static"}
 
@@ -50,7 +50,7 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 
 		dynamic, err := b.Open[int]("dynamic")
 		g.Expect(err).To(Succeed())
-		g.Expect(dynamic.Post(3)).To(Succeed())
+		dynamic.Post(3)
 		dynamic.Complete()
 		synctest.Wait()
 		g.Expect(milestones.Load()).To(Equal(int32(2)))
@@ -60,7 +60,7 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 
 		synctest.Wait()
 		g.Expect(milestones.Load()).To(Equal(int32(3)))
-		g.Expect(other.Post(4)).To(Succeed())
+		other.Post(4)
 		other.Complete()
 		synctest.Wait()
 		g.Expect(firstFacts).To(Equal([]int{1, 2, 3, 4}))
@@ -136,7 +136,7 @@ func TestWhenAllSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
 		b := NewBlackBoard()
 		source, err := b.Open[int]("source")
 		g.Expect(err).To(Succeed())
-		g.Expect(source.Post(1)).To(Succeed())
+		source.Post(1)
 		source.Complete()
 
 		fail := errors.New("paused")

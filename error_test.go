@@ -42,7 +42,7 @@ func TestOnErrorCanContinueAfterRepeatedFailures(t *testing.T) {
 		defer sub.Cancel()
 
 		for value := range 3 {
-			g.Expect(b.Post(value)).To(Succeed())
+			b.Post(value)
 		}
 
 		synctest.Wait()
@@ -78,8 +78,8 @@ func TestOnErrorCanPauseProcessing(t *testing.T) {
 		}))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
 		g.Expect(got).To(Equal([]int{1}))
@@ -114,14 +114,14 @@ func TestOnErrorWorkerPanics(t *testing.T) {
 			t.Parallel()
 
 			if os.Getenv(childCase) == name {
-				synctest.Test(t, func(t *testing.T) {
+				synctest.Test(t, func(*testing.T) {
 					b := NewBlackBoard()
 
 					sub := b.Subscribe(func(int) error { return errors.New("fact callback failed") },
 						OnError(tc.handler))
 					defer sub.Cancel()
 
-					NewWithT(t).Expect(b.Post(1)).To(Succeed())
+					b.Post(1)
 					synctest.Wait()
 				})
 
@@ -147,8 +147,7 @@ func TestAfterCancelationWorkerPanics(t *testing.T) {
 			t.Parallel()
 
 			if os.Getenv(childCase) == name {
-				synctest.Test(t, func(t *testing.T) {
-					g := NewWithT(t)
+				synctest.Test(t, func(*testing.T) {
 					b := NewBlackBoard()
 					entered, release := make(chan struct{}), make(chan struct{})
 
@@ -164,7 +163,7 @@ func TestAfterCancelationWorkerPanics(t *testing.T) {
 						fmt.Println(unexpectedNotification)
 					}))
 					if name == "processing" {
-						g.Expect(b.Post(1)).To(Succeed())
+						b.Post(1)
 						<-entered
 					}
 
@@ -248,13 +247,13 @@ func TestPendingHandlerFailureCannotBeSeenOrCleared(t *testing.T) {
 		defer sub.Cancel()
 
 		close(ready)
-		g.Expect(source.Post(1)).To(Succeed())
+		source.Post(1)
 		synctest.Wait()
 		g.Expect(entered).To(BeClosed())
 		g.Expect(reportedInHandler).To(Succeed())
 		g.Expect(sub.Error()).To(Succeed())
 		sub.ClearError()
-		g.Expect(source.Post(2)).To(Succeed())
+		source.Post(2)
 		source.Complete()
 		synctest.Wait()
 		g.Expect(examined).To(Equal([]int{1}))
@@ -349,8 +348,8 @@ func testCancelationDuringErrorHandling(t *testing.T, phase string, decision Err
 	defer sub.Cancel()
 
 	close(ready)
-	g.Expect(source.Post(1)).To(Succeed())
-	g.Expect(source.Post(2)).To(Succeed())
+	source.Post(1)
+	source.Post(2)
 	source.Complete()
 	synctest.Wait()
 	g.Expect(got).To(Equal([]int{1}))
@@ -424,10 +423,10 @@ func TestClearErrorResumesAfterFailedEntryWithoutNewPost(t *testing.T) {
 		}))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 		synctest.Wait()
-		g.Expect(b.Post(3)).To(Succeed())
+		b.Post(3)
 
 		peer, peerValues := capture[int](b)
 		defer peer.Cancel()
@@ -473,10 +472,10 @@ func TestClearDuringCallbackDoesNotPreclearFailure(t *testing.T) {
 		defer sub.Cancel()
 
 		sub.ClearError()
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-entered
 		sub.ClearError()
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(2)
 		close(release)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(failure))
@@ -509,9 +508,9 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 		}, AfterCancelation(func() { close(notified) }))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
-		g.Expect(b.Post(3)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
+		b.Post(3)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(first))
 		sub.ClearError()
@@ -523,7 +522,7 @@ func TestRepeatedErrorsRemainObservableAfterCancellation(t *testing.T) {
 		sub.ClearError()
 		synctest.Wait()
 		g.Expect(notified).To(BeClosed())
-		g.Expect(b.Post(4)).To(Succeed())
+		b.Post(4)
 		synctest.Wait()
 		g.Expect(sub.Error()).To(BeIdenticalTo(second))
 		g.Expect(got).To(Equal([]int{1, 2}))
@@ -549,7 +548,7 @@ func TestCanceledCallbackCanStillReportItsError(t *testing.T) {
 
 			return failure
 		}, AfterCancelation(func() { shutdown = append(shutdown, sub.Error()) }))
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		<-entered
 		sub.Cancel()
 		sub.ClearError()
@@ -575,7 +574,7 @@ func TestConcurrentControlsCannotRestartCanceledSubscription(t *testing.T) {
 
 			return failure
 		})
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(1)
 		synctest.Wait()
 
 		var controls sync.WaitGroup
@@ -596,7 +595,7 @@ func TestConcurrentControlsCannotRestartCanceledSubscription(t *testing.T) {
 
 		close(start)
 		controls.Wait()
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(2)
 		sub.ClearError()
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{1}))

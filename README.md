@@ -40,10 +40,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer source.Cancel()
-	if err := source.Post(Clue{Description: "A fingerprint was found"}); err != nil {
-		log.Print(err)
-		return
-	}
+	source.Post(Clue{Description: "A fingerprint was found"})
 
 	done := make(chan struct{}, 1)
 	participant := board.Subscribe(func(clue Clue) error {
@@ -66,6 +63,10 @@ and stay active until explicitly canceled.
 **Breaking change:** `Source.Close` has been replaced by `Complete` on success
 and `Cancel` for early exits. Use `defer source.Cancel()` as cleanup and call
 `source.Complete()` after the work succeeds.
+
+**Breaking change:** `board.Post[F](fact)` and `source.Post(fact)` no longer
+return an error. Call them as statements and prevent posting after the
+lifecycle transitions described below. Keep handling errors from `Open`.
 
 ## Features
 
@@ -111,16 +112,20 @@ and `Cancel` for early exits. Use `defer source.Cancel()` as cleanup and call
 | `participant.ClearError()` | Clear the error and resume **after** the failed entry; it is not retried. |
 | `participant.Cancel()` | Permanently stop the subscription without waiting for an already admitted callback. |
 
-Direct posting after any source for the exact type has been registered returns
-an error matching `blackboard.ErrSourcesOpen` through `errors.Is`, even after
-all sources close. Posting through a closed source returns
-`blackboard.ErrSourceClosed`. Rejected posts append nothing. Direct posting
+Choose either direct posting or named sources for your application. A direct
+post panics with `blackboard.ErrSourcesOpen` once any source for the same exact
+type and board has been registered, even after all sources close. A post
+through a completed or canceled source panics with `blackboard.ErrSourceClosed`,
+even after another source opens. Neither panic appends a fact. Direct posting
 before the first source is registered never creates a boundary.
 
 Source handles can be copied, but copies share one lifetime: the first call to
 `Complete` or `Cancel` wins, and later calls to either have no effect. This
 closes only that source and does not retract any facts it posted. Other sources
-can keep posting and choose their own outcomes. The zero-value source is invalid.
+can keep posting and choose their own outcomes. Wait for all producers using a
+source to finish posting before calling `Complete` or `Cancel`. If you need to
+stop active producers, signal them first, then wait before canceling the source.
+The zero-value source is invalid.
 Names must be non-empty and cannot be reused for the same exact type and board,
 even after closure. Opening or ending a source does not execute or wait for
 participant work.
