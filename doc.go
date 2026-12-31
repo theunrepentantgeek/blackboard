@@ -6,16 +6,19 @@
 // All history is retained in memory, so memory usage grows with contributions.
 // There is no persistence, eviction, retention cap, or reset operation.
 //
-// Query synchronously filters a snapshot of all retained entries for its exact
-// type across all source lifetimes, preserving append order and duplicates.
-// Boundaries are neither returned nor passed to predicates.
-// It copies candidates under the history lock, then evaluates its required
-// predicate once per candidate on the calling goroutine, outside library locks.
-// Later posts are excluded, including posts made by the predicate. Query does
-// not consume history or change subscription progress. Its result has independent
-// slice storage, but referenced data is shared: callers must synchronize mutation
-// of that data and any predicate state shared between concurrent queries.
-// A nil predicate or invalid board panics synchronously; predicate panics propagate.
+// All[F]() returns a []F snapshot of all retained facts of exact type F. Query
+// filters a snapshot of its predicate's exact fact type. Both read synchronously,
+// preserving append order and duplicates across source lifetimes and omitting
+// completion boundaries. Neither consumes history nor changes subscription
+// progress. Results have independent slice storage, but referenced data is
+// shared: callers must synchronize mutation of that data.
+//
+// Both copy facts under the history lock. Query then evaluates its required
+// predicate once per fact on the calling goroutine, outside library locks.
+// Posts after the snapshot are excluded, including posts made by the predicate.
+// Callers must synchronize any predicate state shared between concurrent queries.
+// An invalid board or nil query predicate panics synchronously; predicate panics
+// propagate.
 //
 // CreateIndex[F, K] returns an optional *Index[F, K]: a keyed view of the
 // retained facts of exact type F, for repeated lookups by identity. Lookup

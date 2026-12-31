@@ -68,8 +68,8 @@ Subscriptions stay active across boundaries until explicitly canceled.
 ## Features
 
 - **Typed knowledge:** each exact Go type has its own history and source accounting.
-- **Synchronous queries:** `Query` filters a snapshot of retained entries without
-  creating a subscription or tracking a cursor.
+- **Synchronous reads:** `All` snapshots all retained facts of one type; `Query`
+  filters a snapshot. Neither creates a subscription or tracks a cursor.
 - **Indexed lookup:** `CreateIndex` builds an optional keyed view of retained
   facts that catches up incrementally for repeated lookups by identity.
 - **Late participation:** subscribers replay retained entries before following new ones.
@@ -92,6 +92,7 @@ Subscriptions stay active across boundaries until explicitly canceled.
 | `board.Open[F](name)` | Register an independent named typed source, returning an error for an empty or reused name. Opening adds no history. |
 | `source.Post(fact)` | Append through this source while it is open. |
 | `source.Close()` | Close this source idempotently and record its named completion boundary. |
+| `board.All[F]()` | Return a `[]F` snapshot of all retained facts of exact type `F`, in append order with duplicates preserved. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
 | `index.Lookup(key)` | Return all retained facts with that key, in append order with duplicates preserved. |
@@ -125,14 +126,16 @@ one, even if new sources have already opened. Empty lifetimes each record a
 boundary; merely catching up, having no open sources initially, and direct posts
 do not. Different types have no shared delivery order.
 
-Queries return only facts across all lifetimes, never boundaries. Candidates are copied under the type's
-history lock, then the predicate runs once per candidate on the calling goroutine,
-outside library locks. Posts after the snapshot, including posts made by the
-predicate, are excluded. Queries do not consume history or affect subscriptions.
-A nil query predicate panics; use an always-true predicate to select all entries.
-The result has independent slice storage but shares referenced data with posted
-values. Synchronize mutations of that data and predicate state shared by concurrent
-queries; a snapshot fixes membership, not the contents of referenced objects.
+`All` and `Query` return only facts across all lifetimes, never boundaries. Both
+copy facts under the type's history lock and exclude posts after the snapshot.
+`Query` then runs its predicate once per fact on the calling goroutine, outside
+library locks. A nil query predicate panics; use `board.All[F]()` to read all
+facts of type `F` without a predicate.
+
+Neither read consumes history or affects subscriptions. Results have independent
+slice storage but share referenced data with posted values. Synchronize mutations
+of that data and any predicate state shared by concurrent queries; a snapshot
+fixes membership, not the contents of referenced objects.
 
 Indexes suit repeated lookups, such as joining facts by identity:
 

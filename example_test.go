@@ -8,6 +8,21 @@ import (
 	"github.com/theunrepentantgeek/blackboard"
 )
 
+func ExampleBlackboard_All() {
+	board := blackboard.NewBlackBoard()
+	for _, value := range []int{3, 2, 3} {
+		if err := board.Post(value); err != nil {
+			fmt.Println(err)
+
+			return
+		}
+	}
+
+	fmt.Println(board.All[int]())
+
+	// Output: [3 2 3]
+}
+
 func ExampleBlackboard_Query() {
 	board := blackboard.NewBlackBoard()
 	for _, value := range []int{3, 2, 3, 4} {
