@@ -13,7 +13,7 @@ var ErrSourceNameInUse = errors.New("blackboard: source name is already register
 
 // Source is an independently owned producer for one exact type on one board.
 // Copies share one lifetime. Construct sources with Blackboard.Open; the zero
-// value is invalid. The owner must Close the source when finished.
+// value is invalid. The owner must call Complete or Cancel when finished.
 type Source[F any] struct {
 	state *sourceState[F]
 }
@@ -55,8 +55,9 @@ func (b *Blackboard) Open[F any](name string) (Source[F], error) {
 // Post appends a fact to the source's exact-type history using ordinary Go
 // assignment, preserving duplicates, nils, and zero values.
 // It returns ErrSourceClosed without appending if this source is closed, even
-// after another source opens. Post is safe concurrently with Close and does not
-// execute or wait for subscription work. A zero-value source panics synchronously.
+// after another source opens. Post is safe concurrently with Complete and Cancel
+// and does not execute or wait for subscription work. A zero-value source panics
+// synchronously.
 func (s Source[F]) Post(fact F) error {
 	state := s.validState()
 	h := state.history
@@ -72,13 +73,23 @@ func (s Source[F]) Post(fact F) error {
 	return nil
 }
 
-// Close permanently closes only this source, once across all handle copies.
-// Each closure records a named, ordered completion boundary, including for an
-// empty lifetime. Subscriptions replay every boundary and remain active
-// until canceled; a boundary does not prohibit later facts or new sources.
-// Close is idempotent and safe concurrently. It does not execute or wait for
-// subscription work. A zero-value source panics synchronously.
-func (s Source[F]) Close() {
+// Complete permanently closes only this source and records its named success
+// boundary, even if it posted no facts. The first call to Complete or Cancel wins
+// across all copies of the source. Complete is safe concurrently and does not
+// execute or wait for subscription work. A zero-value source panics synchronously.
+func (s Source[F]) Complete() {
+	s.terminate(itemKindCompletion)
+}
+
+// Cancel permanently closes only this source and records its named cancellation
+// boundary without removing any facts. The first call to Complete or Cancel wins
+// across all copies of the source. Cancel is safe concurrently and does not
+// execute or wait for subscription work. A zero-value source panics synchronously.
+func (s Source[F]) Cancel() {
+	s.terminate(itemKindCancellation)
+}
+
+func (s Source[F]) terminate(kind itemKind) {
 	state := s.validState()
 	h := state.history
 	h.mu.Lock()
@@ -89,8 +100,7 @@ func (s Source[F]) Close() {
 	}
 
 	state.closed = true
-	completion := item[F]{kind: itemKindCompletion, sourceName: state.name}
-	h.append(completion)
+	h.append(item[F]{kind: kind, sourceName: state.name})
 }
 
 func (s Source[F]) validState() *sourceState[F] {

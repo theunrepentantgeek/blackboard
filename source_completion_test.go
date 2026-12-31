@@ -19,7 +19,7 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 		other, err := b.Open[int]("other")
 		g.Expect(err).To(Succeed())
 		g.Expect(static.Post(1)).To(Succeed())
-		static.Close()
+		static.Complete()
 		g.Expect(other.Post(2)).To(Succeed())
 
 		names := []string{"static", "dynamic", "static"}
@@ -51,7 +51,7 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 		dynamic, err := b.Open[int]("dynamic")
 		g.Expect(err).To(Succeed())
 		g.Expect(dynamic.Post(3)).To(Succeed())
-		dynamic.Close()
+		dynamic.Complete()
 		synctest.Wait()
 		g.Expect(milestones.Load()).To(Equal(int32(2)))
 
@@ -61,7 +61,7 @@ func TestWhenAllSourcesCompleteSubsetAndReplay(t *testing.T) {
 		synctest.Wait()
 		g.Expect(milestones.Load()).To(Equal(int32(3)))
 		g.Expect(other.Post(4)).To(Succeed())
-		other.Close()
+		other.Complete()
 		synctest.Wait()
 		g.Expect(firstFacts).To(Equal([]int{1, 2, 3, 4}))
 		g.Expect(secondFacts).To(Equal(firstFacts))
@@ -83,9 +83,49 @@ func TestWhenAllSourcesCompleteWaitsForMissingName(t *testing.T) {
 			WhenAllSourcesComplete(func() { called = true }, "first", "missing"))
 		defer sub.Cancel()
 
-		first.Close()
+		first.Complete()
 		synctest.Wait()
 		g.Expect(called).To(BeFalse())
+	})
+}
+
+func TestWhenAllSourcesCompleteDoesNotCountCanceledSources(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+
+		subscribe := func(events *[]string, names ...string) Subscription {
+			return b.Subscribe(func(int) error { return nil },
+				WhenCancelled(func(name string) { *events = append(*events, "canceled "+name) }),
+				WhenAllSourcesComplete(func() { *events = append(*events, "milestone") }, names...))
+		}
+
+		var watched, unwatched, replay []string
+
+		waiting := subscribe(&watched, "first", "aborted")
+		defer waiting.Cancel()
+
+		success := subscribe(&unwatched, "first", "second")
+		defer success.Cancel()
+
+		aborted, err := b.Open[int]("aborted")
+		g.Expect(err).To(Succeed())
+		first, err := b.Open[int]("first")
+		g.Expect(err).To(Succeed())
+		second, err := b.Open[int]("second")
+		g.Expect(err).To(Succeed())
+		aborted.Cancel()
+		first.Complete()
+		second.Complete()
+
+		late := subscribe(&replay, "first", "aborted")
+		defer late.Cancel()
+
+		synctest.Wait()
+		g.Expect(watched).To(Equal([]string{"canceled aborted"}))
+		g.Expect(replay).To(Equal([]string{"canceled aborted"}))
+		g.Expect(unwatched).To(Equal([]string{"canceled aborted", "milestone"}))
 	})
 }
 
@@ -97,7 +137,7 @@ func TestWhenAllSourcesCompleteRespectsErrorsAndCancellation(t *testing.T) {
 		source, err := b.Open[int]("source")
 		g.Expect(err).To(Succeed())
 		g.Expect(source.Post(1)).To(Succeed())
-		source.Close()
+		source.Complete()
 
 		fail := errors.New("paused")
 		called := 0
@@ -144,7 +184,7 @@ func TestWhenAllSourcesCompleteValidationAndReplacement(t *testing.T) {
 			WhenAllSourcesComplete(func() { last.Add(1) }, "a"))
 		defer other.Cancel()
 
-		source.Close()
+		source.Complete()
 		synctest.Wait()
 		g.Expect(first.Load()).To(BeZero())
 		g.Expect(last.Load()).To(Equal(int32(2)))

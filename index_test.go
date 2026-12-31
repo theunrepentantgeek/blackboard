@@ -152,11 +152,11 @@ func TestIndexLookupPreservesOrderAndDuplicatesAcrossLifetimes(t *testing.T) {
 	g.Expect(source.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
 	g.Expect(source.Post(indexedClue{ID: "b", Note: "2"})).To(Succeed())
 	g.Expect(source.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
-	source.Close()
+	source.Complete()
 
 	later := openTestSource[indexedClue](b)
 	g.Expect(later.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
-	later.Close()
+	later.Complete()
 
 	index := b.CreateIndex(clueID)
 	g.Expect(index.Lookup("a")).To(Equal([]indexedClue{
@@ -271,25 +271,25 @@ func TestIndexCatchesUpIncrementally(t *testing.T) {
 		return clue.ID
 	})
 	g.Expect(index.Lookup("a")).To(BeEmpty())
-	openTestSource[indexedClue](b).Close()
-	openTestSource[indexedClue](b).Close()
+	openTestSource[indexedClue](b).Complete()
+	openTestSource[indexedClue](b).Cancel()
 	g.Expect(index.Lookup("a")).To(BeEmpty())
 	g.Expect(extracted).To(BeEmpty())
 
 	initial := openTestSource[indexedClue](b)
 	g.Expect(initial.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
 	g.Expect(initial.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
-	initial.Close()
+	initial.Complete()
 	g.Expect(index.Lookup("a")).To(HaveLen(2))
 	g.Expect(extracted).To(Equal([]string{"1", "2"}))
 
 	source := openTestSource[indexedClue](b)
 	g.Expect(source.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
-	source.Close()
-	openTestSource[indexedClue](b).Close()
+	source.Cancel()
+	openTestSource[indexedClue](b).Complete()
 	later := openTestSource[indexedClue](b)
 	g.Expect(later.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
-	later.Close()
+	later.Complete()
 	g.Expect(index.Lookup("a")).To(Equal([]indexedClue{
 		{ID: "a", Note: "1"}, {ID: "a", Note: "2"}, {ID: "a", Note: "3"}, {ID: "a", Note: "2"},
 	}))
@@ -352,7 +352,7 @@ func TestIndexKeyFunctionDoesNotHoldHistoryLock(t *testing.T) {
 		g.Expect(b.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
 		source := openTestSource[indexedClue](b)
 		g.Expect(source.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
-		source.Close()
+		source.Complete()
 		g.Expect(b.Query(func(indexedClue) bool { return true })).To(HaveLen(4))
 		synctest.Wait()
 		g.Expect(delivered).To(Equal([]string{"1", "2", "3", "4"}))
@@ -398,8 +398,8 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	for _, note := range []string{"1", "2", "3"} {
 		source := openTestSource[indexedClue](b)
 		g.Expect(source.Post(indexedClue{ID: "a", Note: note})).To(Succeed())
-		source.Close()
-		openTestSource[indexedClue](b).Close()
+		source.Complete()
+		openTestSource[indexedClue](b).Complete()
 	}
 
 	failure := errors.New("key panic")
@@ -421,7 +421,7 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 
 	later := openTestSource[indexedClue](b)
 	g.Expect(later.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
-	later.Close()
+	later.Complete()
 	g.Expect(b.Query(func(indexedClue) bool { return true })).To(HaveLen(4))
 
 	fail = false

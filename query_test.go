@@ -18,13 +18,16 @@ func TestAllPreservesAppendOrderAcrossSources(t *testing.T) {
 	first := openTestSource[int](b)
 	g.Expect(first.Post(3)).To(Succeed())
 	g.Expect(first.Post(2)).To(Succeed())
-	first.Close()
+	first.Complete()
 
 	second := openTestSource[int](b)
-	defer second.Close()
-
 	g.Expect(second.Post(3)).To(Succeed())
-	g.Expect(second.Post(0)).To(Succeed())
+	second.Cancel()
+
+	third := openTestSource[int](b)
+	defer third.Cancel()
+
+	g.Expect(third.Post(0)).To(Succeed())
 
 	g.Expect(b.All[int]()).To(Equal([]int{3, 2, 3, 0}))
 }
@@ -106,8 +109,8 @@ func TestQueryIgnoresBoundaries(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	openTestSource[int](b).Close()
-	openTestSource[int](b).Close()
+	openTestSource[int](b).Complete()
+	openTestSource[int](b).Cancel()
 
 	calls := 0
 
@@ -121,11 +124,11 @@ func TestQueryIgnoresBoundaries(t *testing.T) {
 	first := openTestSource[int](b)
 	g.Expect(first.Post(0)).To(Succeed())
 	g.Expect(first.Post(2)).To(Succeed())
-	first.Close()
+	first.Cancel()
 
 	second := openTestSource[int](b)
 	g.Expect(second.Post(2)).To(Succeed())
-	second.Close()
+	second.Complete()
 
 	var examined []int
 
@@ -165,14 +168,14 @@ func TestQueryPreservesNilValues(t *testing.T) {
 	value := new(int)
 	b := NewBlackBoard()
 	g.Expect(b.Post[any](value)).To(Succeed())
-	openTestSource[any](b).Close()
+	openTestSource[any](b).Complete()
 	source := openTestSource[any](b)
 	g.Expect(source.Post(nil)).To(Succeed())
-	source.Close()
-	openTestSource[any](b).Close()
-	openTestSource[any](b).Close()
+	source.Complete()
+	openTestSource[any](b).Complete()
+	openTestSource[any](b).Complete()
 	g.Expect(b.Post[*int](nil)).To(Succeed())
-	openTestSource[*int](b).Close()
+	openTestSource[*int](b).Complete()
 	g.Expect(b.Query(func(any) bool { return true })).To(Equal([]any{value, nil}))
 	g.Expect(b.Query(func(value any) bool { return value == nil })).To(Equal([]any{nil}))
 	g.Expect(b.Query(func(value *int) bool { return value == nil })).To(Equal([]*int{nil}))
@@ -203,7 +206,7 @@ func TestQueryEmptyAndCompletedHistories(t *testing.T) {
 			}
 
 			if tc.complete {
-				openTestSource[int](b).Close()
+				openTestSource[int](b).Complete()
 			}
 
 			got := b.Query(func(int) bool { return tc.accept })
@@ -216,7 +219,7 @@ func TestQueryEmptyAndCompletedHistories(t *testing.T) {
 			if tc.complete {
 				source := openTestSource[int](b)
 				g.Expect(source.Post(3)).To(Succeed())
-				source.Close()
+				source.Complete()
 			} else {
 				g.Expect(b.Post(3)).To(Succeed())
 			}
@@ -345,7 +348,7 @@ func TestQuerySnapshotExcludesPostsDuringFiltering(t *testing.T) {
 
 		<-entered
 		g.Expect(b.Post(3)).To(Succeed())
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		close(release)
 		g.Expect(<-result).To(Equal([]int{1, 2}))
 		g.Expect(examined).To(Equal([]int{1, 2}))
@@ -363,7 +366,7 @@ func TestQueryPredicateCanUseItsOwnType(t *testing.T) {
 		"source lifetime": func(g Gomega, b *Blackboard) {
 			source := openTestSource[int](b)
 			g.Expect(source.Post(3)).To(Succeed())
-			source.Close()
+			source.Complete()
 		},
 		"nested query": func(g Gomega, b *Blackboard) {
 			g.Expect(b.Query(func(value int) bool { return value == 2 })).To(Equal([]int{2}))
@@ -508,7 +511,7 @@ func TestQueryPredicatePanicPropagatesWithoutHoldingLocks(t *testing.T) {
 		}).To(PanicWith(failure))
 		g.Expect(examined).To(Equal([]int{1}))
 		g.Expect(b.Post(3)).To(Succeed())
-		openTestSource[int](b).Close()
+		openTestSource[int](b).Complete()
 		g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1, 2, 3}))
 	})
 }
@@ -578,7 +581,7 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 		work.Go(func() {
 			<-start
 			<-posted
-			source.Close()
+			source.Complete()
 		})
 		work.Go(func() {
 			<-start

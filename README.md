@@ -18,8 +18,8 @@ Requires Go 1.27 or later.
 go get github.com/theunrepentantgeek/blackboard
 ```
 
-Open a source, post a clue, then close the source and wait for the participant
-to reach that completion boundary:
+Open a source, post a clue, then mark the source complete and wait for the
+participant to reach that completion boundary:
 
 ```go
 package main
@@ -39,9 +39,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	defer source.Close()
+	defer source.Cancel()
 	if err := source.Post(Clue{Description: "A fingerprint was found"}); err != nil {
-		log.Fatal(err)
+		log.Print(err)
+		return
 	}
 
 	done := make(chan struct{}, 1)
@@ -53,17 +54,18 @@ func main() {
 	}))
 	defer participant.Cancel()
 
-	source.Close()
+	source.Complete()
 	<-done
 }
 ```
 
-Subscriptions run asynchronously. Closing each source records a named boundary;
-each participant processes earlier facts before receiving that notification.
-Subscriptions stay active across boundaries until explicitly canceled.
+Subscriptions run asynchronously. Each source records one named terminal
+boundary. Participants process earlier facts before receiving that notification
+and stay active until explicitly canceled.
 
-**Breaking change:** Sources require unique names and return an error when opened.
-`WhenComplete` callbacks receive the name of each closed source.
+**Breaking change:** `Source.Close` has been replaced by `Complete` on success
+and `Cancel` for early exits. Use `defer source.Cancel()` as cleanup and call
+`source.Complete()` after the work succeeds.
 
 ## Features
 
@@ -77,9 +79,9 @@ Subscriptions stay active across boundaries until explicitly canceled.
   a slow participant does not block posting or other participants.
 - **Filtering:** `WithFilter` selects entries for one participant without changing
   retained history.
-- **Source-owned completion:** closing a named source records its boundary,
-  including for empty lifetimes. `WhenComplete` observes each boundary without
-  terminating the subscription; `WhenAllSourcesComplete` waits for a chosen subset.
+- **Source outcomes:** `WhenComplete` and `WhenCancelled` report successful and
+  canceled sources by name, including for empty lifetimes. Neither stops the
+  subscription; `WhenAllSourcesComplete` waits for a chosen subset to succeed.
 - **Error isolation:** callback errors pause only the affected subscription by
   default. `OnError` can handle them and continue.
 
@@ -91,16 +93,18 @@ Subscriptions stay active across boundaries until explicitly canceled.
 | `board.Post(fact)` | Append before any source for the exact type is registered, without creating a boundary. An explicit type argument is supported. |
 | `board.Open[F](name)` | Register an independent named typed source, returning an error for an empty or reused name. Opening adds no history. |
 | `source.Post(fact)` | Append through this source while it is open. |
-| `source.Close()` | Close this source idempotently and record its named completion boundary. |
+| `source.Complete()` | End this source successfully and record its named completion boundary. |
+| `source.Cancel()` | End this source without declaring success and record its named cancellation boundary. |
 | `board.All[F]()` | Return a `[]F` snapshot of all retained facts of exact type `F`, in append order with duplicates preserved. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
 | `index.Lookup(key)` | Return all retained facts with that key, in append order with duplicates preserved. |
 | `index.GetByKey(key)` | Return the fact and `true` only when exactly one retained fact has that key. |
 | `board.Subscribe(callback, options...)` | Replay and follow entries for the callback's fact type; return a `Subscription` handle. |
-| `blackboard.WithFilter(predicate)` | Process only entries accepted by a predicate of the same exact fact type. |
-| `blackboard.WhenComplete(callback)` | Receive the source name once per retained boundary after earlier facts and errors are processed. |
-| `blackboard.WhenAllSourcesComplete(callback, names...)` | Notify once when all selected names have completed; continue following history. |
+| `blackboard.WithFilter(predicate)` | Process only facts accepted by a predicate of the same exact fact type. |
+| `blackboard.WhenComplete(callback)` | Receive the name of every successfully completed source after earlier facts and errors are processed. |
+| `blackboard.WhenCancelled(callback)` | Receive the name of every canceled source without stopping the subscription. |
+| `blackboard.WhenAllSourcesComplete(callback, names...)` | Notify once when all selected names have completed successfully; continue following history. |
 | `blackboard.OnError(handler)` | Handle each fact callback error with `PauseSubscription` or `ContinueSubscription`. |
 | `blackboard.AfterCancelation(callback)` | Run once after a canceled subscription finishes admitted work and any resulting error handling. |
 | `participant.Error()` | Inspect the subscription's stored, uncleared callback error, if any. |
@@ -113,18 +117,20 @@ all sources close. Posting through a closed source returns
 `blackboard.ErrSourceClosed`. Rejected posts append nothing. Direct posting
 before the first source is registered never creates a boundary.
 
-Source handles can be copied, but copies share one lifetime: closing any copy
-closes that source exactly once. Owners should `defer source.Close()`; a leaked
-source prevents its own completion boundary. The zero-value source is invalid.
+Source handles can be copied, but copies share one lifetime: the first call to
+`Complete` or `Cancel` wins, and later calls to either have no effect. This
+closes only that source and does not retract any facts it posted. Other sources
+can keep posting and choose their own outcomes. The zero-value source is invalid.
 Names must be non-empty and cannot be reused for the same exact type and board,
-even after closure. Opening and closing sources do not execute or wait for
+even after closure. Opening or ending a source does not execute or wait for
 participant work.
 
 Facts and boundaries share one append order within each exact type and board.
-Late subscribers replay **every** historical boundary, not just the most recent
-one, even if new sources have already opened. Empty lifetimes each record a
-boundary; merely catching up, having no open sources initially, and direct posts
-do not. Different types have no shared delivery order.
+With both outcome callbacks configured, a subscription receives **every**
+source's outcome for that type and board, on replay and live. The source name
+identifies the event; it does not filter delivery. Empty lifetimes each record
+a boundary; merely catching up, having no open sources initially, and direct
+posts do not. Different types have no shared delivery order.
 
 `All` and `Query` return only facts across all lifetimes, never boundaries. Both
 copy facts under the type's history lock and exclude posts after the snapshot.
@@ -175,12 +181,14 @@ filters, completion functions, error handlers, or options panic synchronously,
 as does registering a filter for a different exact type. Panics in user code are
 not recovered, and an unrecognized error handler result panics on the worker.
 
-`WhenAllSourcesComplete` waits for a selected subset of names, including completions
-replayed from history. It fires once, but subscriptions still receive all facts,
-and other sources can open or post afterward. A misspelled name or one no
-source will ever use is a programming error that leaves it waiting; sources
-can be registered after subscribing. It is an alternative to `WhenComplete`:
-the last completion option wins.
+`WhenAllSourcesComplete` waits for a selected subset of names to complete
+successfully, including completions replayed from history. If a watched source
+is canceled, the milestone cannot fire; pair it with `WhenCancelled` and check
+the name to handle that outcome. Unwatched sources do not affect the milestone,
+and subscriptions keep receiving facts. Sources can be registered after
+subscribing, but a name that never completes leaves the milestone waiting.
+`WhenAllSourcesComplete` is an alternative to `WhenComplete`: the last
+completion option wins. `WhenCancelled` is configured independently.
 
 An `OnError` handler runs once per failed fact callback, on the same worker
 outside library locks. A failure is not visible via `Error()` and cannot be
@@ -196,18 +204,20 @@ Posted values use ordinary Go assignment, not deep copies; synchronize mutation
 of shared referenced data.
 
 Always explicitly cancel subscriptions when their owners are finished, including
-after a completion callback. `WhenComplete` does not guarantee no later delivery:
-do not permanently close a reused output channel from it. Use repeat-safe
-notifications, as in [the source example](example_test.go).
-Cancellation suppresses completion unless its callback was already admitted.
+after a source outcome callback. Neither outcome guarantees no later delivery:
+do not permanently close a reused output channel from either callback. Use
+repeat-safe notifications, as in [the source example](example_test.go).
+Canceling a subscription suppresses outcome callbacks unless already admitted.
 Admitted callbacks can finish after cancellation, and an admitted fact
 callback's error handler still runs if it fails. `Cancel()` does not wait, and an
 unhandled error remains observable even if stored after cancellation.
 `ClearError()` does nothing after cancellation.
 
 Use `AfterCancelation` to release resources used only by that subscription or
-signal that processing has stopped. It runs once on the worker, outside library
-locks, after admitted filters, callbacks, and resulting error handling finish.
+signal that processing has stopped. Unlike `WhenCancelled`, it reports
+subscription shutdown, not a source outcome. It runs once on the worker,
+outside library locks, after admitted filters, callbacks, and resulting error
+handling finish.
 It can run before an external `Cancel()` returns. A subscription callback must
 not wait for its own shutdown notification, and the notification must return
 for the worker to exit. Release board and handle references when finished so
