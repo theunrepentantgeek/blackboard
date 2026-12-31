@@ -2,7 +2,7 @@ package blackboard
 
 import "errors"
 
-// ErrSourceClosed is returned when posting through a closed source.
+// ErrSourceClosed is the panic value for posting through a closed source.
 var ErrSourceClosed = errors.New("blackboard: source is closed")
 
 // ErrSourceNameEmpty is returned when opening a source without a name.
@@ -54,23 +54,21 @@ func (b *Blackboard) Open[F any](name string) (Source[F], error) {
 
 // Post appends a fact to the source's exact-type history using ordinary Go
 // assignment, preserving duplicates, nils, and zero values.
-// It returns ErrSourceClosed without appending if this source is closed, even
-// after another source opens. Post is safe concurrently with Complete and Cancel
-// and does not execute or wait for subscription work. A zero-value source panics
-// synchronously.
-func (s Source[F]) Post(fact F) error {
+// It panics with ErrSourceClosed without appending if this source is closed, even
+// after another source opens. Finish posting before calling Complete or Cancel:
+// a post ordered after a concurrent terminal call also panics. Post does not
+// execute or wait for subscription work. A zero-value source panics synchronously.
+func (s Source[F]) Post(fact F) {
 	state := s.validState()
 	h := state.history
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	if state.closed {
-		return ErrSourceClosed
+		panic(ErrSourceClosed)
 	}
 
 	h.append(item[F]{kind: itemKindFact, fact: fact})
-
-	return nil
 }
 
 // Complete permanently closes only this source and records its named success

@@ -1,7 +1,6 @@
 package blackboard
 
 import (
-	"errors"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -24,25 +23,26 @@ func TestSourceLifetimes(t *testing.T) {
 		}, WhenComplete(func(_ string) { events = append(events, -1) }))
 		defer sub.Cancel()
 
-		g.Expect(b.Post(0)).To(Succeed())
+		b.Post(0)
 		first, second := openTestSource[int](b), openTestSource[int](b)
-		err := b.Post(99)
-		g.Expect(err).To(MatchError(ErrSourcesOpen))
-		g.Expect(first.Post(1)).To(Succeed())
+
+		g.Expect(func() { b.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
+		first.Post(1)
 		first.Complete()
 		first.Complete()
-		g.Expect(first.Post(99)).To(MatchError(ErrSourceClosed))
-		g.Expect(second.Post(2)).To(Succeed())
+		g.Expect(func() { first.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourceClosed)))
+		second.Post(2)
 		synctest.Wait()
 		g.Expect(events).To(Equal([]int{0, 1, -1, 2}))
 		second.Complete()
-		g.Expect(b.Post(3)).To(MatchError(ErrSourcesOpen))
+		g.Expect(func() { b.Post(3) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
+
 		fresh := openTestSource[int](b)
 
 		first.Complete()
-		g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
-		g.Expect(first.Post(99)).To(MatchError(ErrSourceClosed))
-		g.Expect(fresh.Post(4)).To(Succeed())
+		g.Expect(func() { b.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
+		g.Expect(func() { first.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourceClosed)))
+		fresh.Post(4)
 		fresh.Complete()
 		openTestSource[int](b).Complete()
 		synctest.Wait()
@@ -55,10 +55,10 @@ func TestDirectPostRemainsBlockedAfterSourceCloses(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(1)).To(Succeed())
+	b.Post(1)
 	source := openTestSource[int](b)
 	source.Complete()
-	g.Expect(b.Post(2)).To(MatchError(ErrSourcesOpen))
+	g.Expect(func() { b.Post(2) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
 	g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1}))
 }
 
@@ -69,7 +69,7 @@ func TestNamedSourceRegistration(t *testing.T) {
 
 	_, err := b.Open[int]("")
 	g.Expect(err).To(MatchError(ErrSourceNameEmpty))
-	g.Expect(b.Post(1)).To(Succeed())
+	b.Post(1)
 	source, err := b.Open[int]("discovery")
 	g.Expect(err).To(Succeed())
 	_, err = b.Open[int]("discovery")
@@ -139,11 +139,11 @@ func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
 	source := openTestSource[clue](b)
 	defer source.Cancel()
 
-	g.Expect(b.Post(clue("rejected"))).To(MatchError(ErrSourcesOpen))
-	g.Expect(b.Post("ordinary")).To(Succeed())
-	g.Expect(b.Post[any](clue("interface"))).To(Succeed())
-	g.Expect(other.Post(clue("other board"))).To(Succeed())
-	g.Expect(source.Post(clue("accepted"))).To(Succeed())
+	g.Expect(func() { b.Post(clue("rejected")) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
+	b.Post("ordinary")
+	b.Post[any](clue("interface"))
+	other.Post(clue("other board"))
+	source.Post(clue("accepted"))
 	g.Expect(b.Query(func(clue) bool { return true })).To(Equal([]clue{"accepted"}))
 }
 
@@ -152,13 +152,13 @@ func TestSourcePreservesNilAndZeroFacts(t *testing.T) {
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	values := openTestSource[any](b)
-	g.Expect(values.Post(nil)).To(Succeed())
-	g.Expect(values.Post(0)).To(Succeed())
-	g.Expect(values.Post(nil)).To(Succeed())
+	values.Post(nil)
+	values.Post(0)
+	values.Post(nil)
 	values.Complete()
 
 	pointers := openTestSource[*int](b)
-	g.Expect(pointers.Post(nil)).To(Succeed())
+	pointers.Post(nil)
 	pointers.Complete()
 	g.Expect(b.Query(func(any) bool { return true })).To(Equal([]any{nil, 0, nil}))
 	g.Expect(b.Query(func(*int) bool { return true })).To(Equal([]*int{nil}))
@@ -170,7 +170,7 @@ func TestSourceRejectsZeroHandles(t *testing.T) {
 
 	var source Source[int]
 
-	g.Expect(func() { _ = source.Post(1) }).To(Panic())
+	g.Expect(func() { source.Post(1) }).To(Panic())
 	g.Expect(source.Complete).To(Panic())
 	g.Expect(source.Cancel).To(Panic())
 }
@@ -196,7 +196,8 @@ func TestSourceFirstTerminalCallWins(t *testing.T) {
 			outcome.first(source)
 			outcome.next(source)
 
-			g.Expect(source.Post(1)).To(MatchError(ErrSourceClosed))
+			g.Expect(func() { source.Post(1) }).To(PanicWith(BeIdenticalTo(ErrSourceClosed)))
+			g.Expect(b.All[int]()).To(BeEmpty())
 			g.Expect(b.history[int]().items).To(Equal([]item[int]{
 				{kind: outcome.want, sourceName: "producer"},
 			}))
@@ -231,7 +232,7 @@ func TestSourceTerminalCallsRaceAcrossCopies(t *testing.T) {
 		Equal([]item[int]{{kind: itemKindCompletion, sourceName: "producer"}}),
 		Equal([]item[int]{{kind: itemKindCancellation, sourceName: "producer"}}),
 	))
-	g.Expect(copied.Post(1)).To(MatchError(ErrSourceClosed))
+	g.Expect(func() { copied.Post(1) }).To(PanicWith(BeIdenticalTo(ErrSourceClosed)))
 }
 
 func TestSourcePostRacesCancel(t *testing.T) {
@@ -245,12 +246,15 @@ func TestSourcePostRacesCancel(t *testing.T) {
 
 		start := make(chan struct{})
 
-		var work sync.WaitGroup
+		var (
+			postPanic any
+			work      sync.WaitGroup
+		)
 
 		work.Go(func() {
 			<-start
 
-			err = source.Post(1)
+			postPanic = capturePanic(func() { source.Post(1) })
 		})
 		work.Go(func() {
 			<-start
@@ -260,10 +264,10 @@ func TestSourcePostRacesCancel(t *testing.T) {
 		work.Wait()
 
 		boundary := item[int]{kind: itemKindCancellation, sourceName: "producer"}
-		if err == nil {
+		if postPanic == nil {
 			g.Expect(b.history[int]().items).To(Equal([]item[int]{{kind: itemKindFact, fact: 1}, boundary}))
 		} else {
-			g.Expect(err).To(MatchError(ErrSourceClosed))
+			g.Expect(postPanic).To(BeIdenticalTo(ErrSourceClosed))
 			g.Expect(b.history[int]().items).To(Equal([]item[int]{boundary}))
 		}
 	}
@@ -301,8 +305,8 @@ func TestSourceCopiesCloseOnce(t *testing.T) {
 		work.Wait()
 		synctest.Wait()
 		g.Expect(completions).To(Equal(1))
-		g.Expect(peer.Post(1)).To(Succeed())
-		g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
+		peer.Post(1)
+		g.Expect(func() { b.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
 		peer.Complete()
 		synctest.Wait()
 		g.Expect(completions).To(Equal(2))
@@ -318,7 +322,7 @@ func TestSourceConcurrentCloses(t *testing.T) {
 		sources := make([]Source[int], 20)
 		for i := range sources {
 			sources[i] = openTestSource[int](b)
-			g.Expect(sources[i].Post(i)).To(Succeed())
+			sources[i].Post(i)
 		}
 
 		var got []int
@@ -350,7 +354,7 @@ func TestSourceConcurrentCloses(t *testing.T) {
 		synctest.Wait()
 		g.Expect(got).To(Equal([]int{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19}))
 		g.Expect(completions).To(Equal(20))
-		g.Expect(b.Post(20)).To(MatchError(ErrSourcesOpen))
+		g.Expect(func() { b.Post(20) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
 	})
 }
 
@@ -375,13 +379,13 @@ func TestSourcePostRacesOwnClose(t *testing.T) {
 			start := make(chan struct{})
 
 			var (
-				postError error
+				postPanic any
 				work      sync.WaitGroup
 			)
 			work.Go(func() {
 				<-start
 
-				postError = source.Post(1)
+				postPanic = capturePanic(func() { source.Post(1) })
 			})
 			work.Go(func() {
 				<-start
@@ -391,11 +395,11 @@ func TestSourcePostRacesOwnClose(t *testing.T) {
 			work.Wait()
 			synctest.Wait()
 
-			if postError == nil {
+			if postPanic == nil {
 				g.Expect(events).To(Equal([]int{1, -1}))
 				g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1}))
 			} else {
-				g.Expect(errors.Is(postError, ErrSourceClosed)).To(BeTrue())
+				g.Expect(postPanic).To(BeIdenticalTo(ErrSourceClosed))
 				g.Expect(events).To(Equal([]int{-1}))
 				g.Expect(b.Query(func(int) bool { return true })).To(BeEmpty())
 			}
@@ -453,8 +457,8 @@ func TestSourceOpenRacesLastClose(t *testing.T) {
 				close(start)
 				work.Wait()
 				old.Complete()
-				g.Expect(b.Post(99)).To(MatchError(ErrSourcesOpen))
-				g.Expect(fresh.Post(1)).To(Succeed())
+				g.Expect(func() { b.Post(99) }).To(PanicWith(BeIdenticalTo(ErrSourcesOpen)))
+				fresh.Post(1)
 				fresh.Complete()
 				synctest.Wait()
 				g.Expect(events).To(Equal([]int{-1, 1, -1}))
@@ -486,7 +490,7 @@ func TestSourceRegistrationRacesDirectPost(t *testing.T) {
 
 				var (
 					source    Source[int]
-					postError error
+					postPanic any
 					work      sync.WaitGroup
 				)
 				work.Go(func() {
@@ -507,23 +511,23 @@ func TestSourceRegistrationRacesDirectPost(t *testing.T) {
 						<-opened
 					}
 
-					postError = b.Post(1)
+					postPanic = capturePanic(func() { b.Post(1) })
 
 					close(posted)
 				})
 				close(start)
 				work.Wait()
 
-				g.Expect(source.Post(2)).To(Succeed())
+				source.Post(2)
 				source.Complete()
 				synctest.Wait()
 
-				if postError == nil {
+				if postPanic == nil {
 					g.Expect(order).NotTo(Equal("open first"))
 					g.Expect(events).To(Equal([]int{1, 2, -1}))
 				} else {
 					g.Expect(order).NotTo(Equal("post first"))
-					g.Expect(postError).To(MatchError(ErrSourcesOpen))
+					g.Expect(postPanic).To(BeIdenticalTo(ErrSourcesOpen))
 					g.Expect(events).To(Equal([]int{2, -1}))
 				}
 			})
@@ -552,13 +556,13 @@ func TestSourceClosureRacesDirectPost(t *testing.T) {
 			start := make(chan struct{})
 
 			var (
-				postError error
+				postPanic any
 				work      sync.WaitGroup
 			)
 			work.Go(func() {
 				<-start
 
-				postError = b.Post(1)
+				postPanic = capturePanic(func() { b.Post(1) })
 			})
 			work.Go(func() {
 				<-start
@@ -567,8 +571,16 @@ func TestSourceClosureRacesDirectPost(t *testing.T) {
 			close(start)
 			work.Wait()
 			synctest.Wait()
-			g.Expect(postError).To(MatchError(ErrSourcesOpen))
+			g.Expect(postPanic).To(BeIdenticalTo(ErrSourcesOpen))
 			g.Expect(events).To(Equal([]int{-1}))
 		})
 	}
+}
+
+func capturePanic(call func()) (value any) {
+	defer func() { value = recover() }()
+
+	call()
+
+	return nil
 }

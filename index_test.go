@@ -21,7 +21,7 @@ func TestCreateIndexDoesNotCallKeyFunction(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(indexedClue{ID: "a"})).To(Succeed())
+	b.Post(indexedClue{ID: "a"})
 
 	calls := 0
 	index := b.CreateIndex(func(clue indexedClue) string {
@@ -78,7 +78,7 @@ func TestIndexPointerCopiesShareCatchUp(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(indexedClue{ID: "a"})).To(Succeed())
+	b.Post(indexedClue{ID: "a"})
 
 	calls := 0
 	first := b.CreateIndex(func(clue indexedClue) string {
@@ -96,8 +96,8 @@ func TestIndexesAreIndependent(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(indexedClue{ID: "a", Note: "x"})).To(Succeed())
-	g.Expect(b.Post(indexedClue{ID: "b", Note: "x"})).To(Succeed())
+	b.Post(indexedClue{ID: "a", Note: "x"})
+	b.Post(indexedClue{ID: "b", Note: "x"})
 
 	byIDCalls, byNoteCalls := 0, 0
 	byID := b.CreateIndex(func(clue indexedClue) string {
@@ -130,11 +130,11 @@ func TestIndexSeparatesExactTypesAndBoards(t *testing.T) {
 	type clue string
 
 	first, second := NewBlackBoard(), NewBlackBoard()
-	g.Expect(first.Post("ordinary")).To(Succeed())
-	g.Expect(first.Post(clue("ordinary"))).To(Succeed())
-	g.Expect(first.Post[any]("ordinary")).To(Succeed())
-	g.Expect(second.Post("ordinary")).To(Succeed())
-	g.Expect(second.Post("another cause")).To(Succeed())
+	first.Post("ordinary")
+	first.Post(clue("ordinary"))
+	first.Post[any]("ordinary")
+	second.Post("ordinary")
+	second.Post("another cause")
 
 	identity := func(value string) string { return value }
 	g.Expect(first.CreateIndex(identity).Lookup("ordinary")).To(Equal([]string{"ordinary"}))
@@ -149,13 +149,13 @@ func TestIndexLookupPreservesOrderAndDuplicatesAcrossLifetimes(t *testing.T) {
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	source := openTestSource[indexedClue](b)
-	g.Expect(source.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
-	g.Expect(source.Post(indexedClue{ID: "b", Note: "2"})).To(Succeed())
-	g.Expect(source.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
+	source.Post(indexedClue{ID: "a", Note: "1"})
+	source.Post(indexedClue{ID: "b", Note: "2"})
+	source.Post(indexedClue{ID: "a", Note: "3"})
 	source.Complete()
 
 	later := openTestSource[indexedClue](b)
-	g.Expect(later.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
+	later.Post(indexedClue{ID: "a", Note: "4"})
 	later.Complete()
 
 	index := b.CreateIndex(clueID)
@@ -170,9 +170,9 @@ func TestIndexGetByKeyRequiresExactlyOneMatch(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(indexedClue{ID: "one"})).To(Succeed())
-	g.Expect(b.Post(indexedClue{ID: "twice"})).To(Succeed())
-	g.Expect(b.Post(indexedClue{ID: "twice"})).To(Succeed())
+	b.Post(indexedClue{ID: "one"})
+	b.Post(indexedClue{ID: "twice"})
+	b.Post(indexedClue{ID: "twice"})
 	index := b.CreateIndex(clueID)
 	got, ok := index.GetByKey("one")
 	g.Expect(ok).To(BeTrue())
@@ -192,9 +192,9 @@ func TestIndexIncludesNilAndZeroFacts(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post[any](nil)).To(Succeed())
-	g.Expect(b.Post[*int](nil)).To(Succeed())
-	g.Expect(b.Post(0)).To(Succeed())
+	b.Post[any](nil)
+	b.Post[*int](nil)
+	b.Post(0)
 
 	isNil := func(value any) bool { return value == nil }
 	anyIndex := b.CreateIndex(isNil)
@@ -214,8 +214,8 @@ func TestIndexResultStorageIsIndependent(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
-	g.Expect(b.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
+	b.Post(indexedClue{ID: "a", Note: "1"})
+	b.Post(indexedClue{ID: "a", Note: "2"})
 	index := b.CreateIndex(clueID)
 	first := index.Lookup("a")
 	second := index.Lookup("a")
@@ -241,7 +241,7 @@ func TestIndexPreservesShallowReferences(t *testing.T) {
 
 	notes := []string{"original"}
 	b := NewBlackBoard()
-	g.Expect(b.Post(evidence{ID: "a", Notes: &notes})).To(Succeed())
+	b.Post(evidence{ID: "a", Notes: &notes})
 	got, ok := b.CreateIndex(func(value evidence) string { return value.ID }).GetByKey("a")
 	g.Expect(ok).To(BeTrue())
 	g.Expect(got.Notes).To(BeIdenticalTo(&notes))
@@ -251,8 +251,8 @@ func TestIndexUsesMapKeySemantics(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post(math.NaN())).To(Succeed())
-	g.Expect(b.Post(1.5)).To(Succeed())
+	b.Post(math.NaN())
+	b.Post(1.5)
 	index := b.CreateIndex(func(value float64) float64 { return value })
 	g.Expect(index.Lookup(math.NaN())).To(BeEmpty())
 	g.Expect(index.Lookup(1.5)).To(Equal([]float64{1.5}))
@@ -277,18 +277,18 @@ func TestIndexCatchesUpIncrementally(t *testing.T) {
 	g.Expect(extracted).To(BeEmpty())
 
 	initial := openTestSource[indexedClue](b)
-	g.Expect(initial.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
-	g.Expect(initial.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
+	initial.Post(indexedClue{ID: "a", Note: "1"})
+	initial.Post(indexedClue{ID: "a", Note: "2"})
 	initial.Complete()
 	g.Expect(index.Lookup("a")).To(HaveLen(2))
 	g.Expect(extracted).To(Equal([]string{"1", "2"}))
 
 	source := openTestSource[indexedClue](b)
-	g.Expect(source.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
+	source.Post(indexedClue{ID: "a", Note: "3"})
 	source.Cancel()
 	openTestSource[indexedClue](b).Complete()
 	later := openTestSource[indexedClue](b)
-	g.Expect(later.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
+	later.Post(indexedClue{ID: "a", Note: "2"})
 	later.Complete()
 	g.Expect(index.Lookup("a")).To(Equal([]indexedClue{
 		{ID: "a", Note: "1"}, {ID: "a", Note: "2"}, {ID: "a", Note: "3"}, {ID: "a", Note: "2"},
@@ -307,7 +307,7 @@ func TestIndexAbsenceIsNotCompletion(t *testing.T) {
 	index := b.CreateIndex(clueID)
 	_, ok := index.GetByKey("late")
 	g.Expect(ok).To(BeFalse())
-	g.Expect(b.Post(indexedClue{ID: "late"})).To(Succeed())
+	b.Post(indexedClue{ID: "late"})
 
 	got, ok := index.GetByKey("late")
 	g.Expect(ok).To(BeTrue())
@@ -319,8 +319,8 @@ func TestIndexKeyFunctionDoesNotHoldHistoryLock(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(indexedClue{ID: "a", Note: "1"})).To(Succeed())
-		g.Expect(b.Post(indexedClue{ID: "a", Note: "2"})).To(Succeed())
+		b.Post(indexedClue{ID: "a", Note: "1"})
+		b.Post(indexedClue{ID: "a", Note: "2"})
 
 		var delivered []string
 
@@ -349,9 +349,9 @@ func TestIndexKeyFunctionDoesNotHoldHistoryLock(t *testing.T) {
 
 		<-entered
 
-		g.Expect(b.Post(indexedClue{ID: "a", Note: "3"})).To(Succeed())
+		b.Post(indexedClue{ID: "a", Note: "3"})
 		source := openTestSource[indexedClue](b)
-		g.Expect(source.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
+		source.Post(indexedClue{ID: "a", Note: "4"})
 		source.Complete()
 		g.Expect(b.Query(func(indexedClue) bool { return true })).To(HaveLen(4))
 		synctest.Wait()
@@ -372,7 +372,7 @@ func TestIndexDoesNotWaitForBlockedSubscriber(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(indexedClue{ID: "a"})).To(Succeed())
+		b.Post(indexedClue{ID: "a"})
 
 		entered, release := make(chan struct{}), make(chan struct{})
 
@@ -397,7 +397,7 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	b := NewBlackBoard()
 	for _, note := range []string{"1", "2", "3"} {
 		source := openTestSource[indexedClue](b)
-		g.Expect(source.Post(indexedClue{ID: "a", Note: note})).To(Succeed())
+		source.Post(indexedClue{ID: "a", Note: note})
 		source.Complete()
 		openTestSource[indexedClue](b).Complete()
 	}
@@ -420,7 +420,7 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	g.Expect(extracted).To(Equal([]string{"1", "2"}))
 
 	later := openTestSource[indexedClue](b)
-	g.Expect(later.Post(indexedClue{ID: "a", Note: "4"})).To(Succeed())
+	later.Post(indexedClue{ID: "a", Note: "4"})
 	later.Complete()
 	g.Expect(b.Query(func(indexedClue) bool { return true })).To(HaveLen(4))
 
@@ -438,14 +438,14 @@ func TestIndexRecoversFromMapKeyPanic(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
-	g.Expect(b.Post[any]("a")).To(Succeed())
-	g.Expect(b.Post[any]([]int{1})).To(Succeed())
+	b.Post[any]("a")
+	b.Post[any]([]int{1})
 	index := b.CreateIndex(func(value any) any { return value })
 
 	g.Expect(func() { index.Lookup("a") }).To(Panic())
 	g.Expect(func() { index.GetByKey("a") }).To(Panic())
 	g.Expect(func() { index.Lookup([]int{1}) }).To(Panic())
-	g.Expect(b.Post[any]("b")).To(Succeed())
+	b.Post[any]("b")
 	g.Expect(b.Query(func(any) bool { return true })).To(HaveLen(3))
 
 	skip := b.CreateIndex(func(value any) any {
@@ -469,7 +469,7 @@ func TestIndexConcurrentLookupsAndPosts(t *testing.T) {
 	for i := range 4 {
 		work.Go(func() {
 			for j := range 50 {
-				_ = b.Post(i*50 + j)
+				b.Post(i*50 + j)
 			}
 		})
 		work.Go(func() {

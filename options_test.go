@@ -80,8 +80,8 @@ func TestWithFilterLastOptionWins(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		var got, examined []int
 
@@ -139,9 +139,9 @@ func TestOptionsUseIndependentConfigs(t *testing.T) {
 		}, positive)
 		defer after.Cancel()
 
-		g.Expect(b.Post(-1)).To(Succeed())
-		g.Expect(b.Post(0)).To(Succeed())
-		g.Expect(b.Post(1)).To(Succeed())
+		b.Post(-1)
+		b.Post(0)
+		b.Post(1)
 		synctest.Wait()
 		g.Expect(first).To(Equal([]int{1}))
 		g.Expect(overridden).To(Equal([]int{-1}))

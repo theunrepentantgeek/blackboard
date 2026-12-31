@@ -16,18 +16,18 @@ func TestAllPreservesAppendOrderAcrossSources(t *testing.T) {
 	b := NewBlackBoard()
 
 	first := openTestSource[int](b)
-	g.Expect(first.Post(3)).To(Succeed())
-	g.Expect(first.Post(2)).To(Succeed())
+	first.Post(3)
+	first.Post(2)
 	first.Complete()
 
 	second := openTestSource[int](b)
-	g.Expect(second.Post(3)).To(Succeed())
+	second.Post(3)
 	second.Cancel()
 
 	third := openTestSource[int](b)
 	defer third.Cancel()
 
-	g.Expect(third.Post(0)).To(Succeed())
+	third.Post(0)
 
 	g.Expect(b.All[int]()).To(Equal([]int{3, 2, 3, 0}))
 }
@@ -37,10 +37,10 @@ func TestAllSeparatesExactTypesAndBoards(t *testing.T) {
 	g := NewWithT(t)
 	first, second := NewBlackBoard(), NewBlackBoard()
 
-	g.Expect(first.Post("concrete")).To(Succeed())
-	g.Expect(first.Post[any]("interface")).To(Succeed())
-	g.Expect(first.Post[any](nil)).To(Succeed())
-	g.Expect(second.Post[any]("another cause")).To(Succeed())
+	first.Post("concrete")
+	first.Post[any]("interface")
+	first.Post[any](nil)
+	second.Post[any]("another cause")
 
 	g.Expect(first.All[any]()).To(Equal([]any{"interface", nil}))
 }
@@ -51,7 +51,7 @@ func TestAllEmptyTypeRemainsOpen(t *testing.T) {
 	b := NewBlackBoard()
 
 	g.Expect(b.All[int]()).To(BeEmpty())
-	g.Expect(b.Post(1)).To(Succeed())
+	b.Post(1)
 	g.Expect(b.All[int]()).To(Equal([]int{1}))
 }
 
@@ -60,7 +60,7 @@ func TestAllResultStorageIsIndependent(t *testing.T) {
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	value := new(int)
-	g.Expect(b.Post(value)).To(Succeed())
+	b.Post(value)
 
 	first, peer := b.All[*int](), b.All[*int]()
 	g.Expect(first).To(HaveLen(1))
@@ -90,7 +90,7 @@ func TestQueryFiltersInAppendOrder(t *testing.T) {
 
 	b := NewBlackBoard()
 	for _, value := range []int{3, 2, 3, 4} {
-		g.Expect(b.Post(value)).To(Succeed())
+		b.Post(value)
 	}
 
 	var examined []int
@@ -122,12 +122,12 @@ func TestQueryIgnoresBoundaries(t *testing.T) {
 	g.Expect(calls).To(BeZero())
 
 	first := openTestSource[int](b)
-	g.Expect(first.Post(0)).To(Succeed())
-	g.Expect(first.Post(2)).To(Succeed())
+	first.Post(0)
+	first.Post(2)
 	first.Cancel()
 
 	second := openTestSource[int](b)
-	g.Expect(second.Post(2)).To(Succeed())
+	second.Post(2)
 	second.Complete()
 
 	var examined []int
@@ -152,10 +152,10 @@ func TestQuerySeparatesExactTypesAndBoards(t *testing.T) {
 	type clue string
 
 	first, second := NewBlackBoard(), NewBlackBoard()
-	g.Expect(first.Post("ordinary")).To(Succeed())
-	g.Expect(first.Post(clue("distinct"))).To(Succeed())
-	g.Expect(first.Post[any]("interface")).To(Succeed())
-	g.Expect(second.Post("another cause")).To(Succeed())
+	first.Post("ordinary")
+	first.Post(clue("distinct"))
+	first.Post[any]("interface")
+	second.Post("another cause")
 	g.Expect(first.Query(func(string) bool { return true })).To(Equal([]string{"ordinary"}))
 	g.Expect(first.Query(func(clue) bool { return true })).To(Equal([]clue{"distinct"}))
 	g.Expect(first.Query(func(any) bool { return true })).To(Equal([]any{"interface"}))
@@ -167,14 +167,14 @@ func TestQueryPreservesNilValues(t *testing.T) {
 	g := NewWithT(t)
 	value := new(int)
 	b := NewBlackBoard()
-	g.Expect(b.Post[any](value)).To(Succeed())
+	b.Post[any](value)
 	openTestSource[any](b).Complete()
 	source := openTestSource[any](b)
-	g.Expect(source.Post(nil)).To(Succeed())
+	source.Post(nil)
 	source.Complete()
 	openTestSource[any](b).Complete()
 	openTestSource[any](b).Complete()
-	g.Expect(b.Post[*int](nil)).To(Succeed())
+	b.Post[*int](nil)
 	openTestSource[*int](b).Complete()
 	g.Expect(b.Query(func(any) bool { return true })).To(Equal([]any{value, nil}))
 	g.Expect(b.Query(func(value any) bool { return value == nil })).To(Equal([]any{nil}))
@@ -202,7 +202,7 @@ func TestQueryEmptyAndCompletedHistories(t *testing.T) {
 
 			b := NewBlackBoard()
 			for _, value := range tc.entries {
-				g.Expect(b.Post(value)).To(Succeed())
+				b.Post(value)
 			}
 
 			if tc.complete {
@@ -218,10 +218,10 @@ func TestQueryEmptyAndCompletedHistories(t *testing.T) {
 
 			if tc.complete {
 				source := openTestSource[int](b)
-				g.Expect(source.Post(3)).To(Succeed())
+				source.Post(3)
 				source.Complete()
 			} else {
-				g.Expect(b.Post(3)).To(Succeed())
+				b.Post(3)
 			}
 		})
 	}
@@ -237,7 +237,7 @@ func TestQueryRejectsNilPredicate(t *testing.T) {
 
 			b := NewBlackBoard()
 			if populated {
-				g.Expect(b.Post(1)).To(Succeed())
+				b.Post(1)
 			}
 
 			g.Expect(func() { b.Query[int](nil) }).To(Panic())
@@ -273,7 +273,7 @@ func TestQueryResultStorageIsIndependent(t *testing.T) {
 
 		b := NewBlackBoard()
 		for _, value := range []int{1, 2, 3} {
-			g.Expect(b.Post(value)).To(Succeed())
+			b.Post(value)
 		}
 
 		first := b.Query(func(value int) bool { return value%2 != 0 })
@@ -303,7 +303,7 @@ func TestQueryPreservesShallowReferences(t *testing.T) {
 
 	value := &clue{name: "initial"}
 	b := NewBlackBoard()
-	g.Expect(b.Post(value)).To(Succeed())
+	b.Post(value)
 	got := b.Query(func(*clue) bool { return true })
 	g.Expect(got).To(HaveLen(1))
 	g.Expect(got[0]).To(BeIdenticalTo(value))
@@ -317,7 +317,7 @@ func TestQueryEmptyTypeRemainsOpen(t *testing.T) {
 	g := NewWithT(t)
 	b := NewBlackBoard()
 	g.Expect(b.Query(func(int) bool { return true })).To(BeEmpty())
-	g.Expect(b.Post(1)).To(Succeed())
+	b.Post(1)
 	g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1}))
 }
 
@@ -326,8 +326,8 @@ func TestQuerySnapshotExcludesPostsDuringFiltering(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		entered, release := make(chan struct{}), make(chan struct{})
 		result := make(chan []int)
@@ -347,7 +347,7 @@ func TestQuerySnapshotExcludesPostsDuringFiltering(t *testing.T) {
 		}()
 
 		<-entered
-		g.Expect(b.Post(3)).To(Succeed())
+		b.Post(3)
 		openTestSource[int](b).Complete()
 		close(release)
 		g.Expect(<-result).To(Equal([]int{1, 2}))
@@ -360,12 +360,12 @@ func TestQueryPredicateCanUseItsOwnType(t *testing.T) {
 	t.Parallel()
 
 	for name, action := range map[string]func(Gomega, *Blackboard){
-		"post": func(g Gomega, b *Blackboard) {
-			g.Expect(b.Post(3)).To(Succeed())
+		"post": func(_ Gomega, b *Blackboard) {
+			b.Post(3)
 		},
-		"source lifetime": func(g Gomega, b *Blackboard) {
+		"source lifetime": func(_ Gomega, b *Blackboard) {
 			source := openTestSource[int](b)
-			g.Expect(source.Post(3)).To(Succeed())
+			source.Post(3)
 			source.Complete()
 		},
 		"nested query": func(g Gomega, b *Blackboard) {
@@ -377,8 +377,8 @@ func TestQueryPredicateCanUseItsOwnType(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				g := NewWithT(t)
 				b := NewBlackBoard()
-				g.Expect(b.Post(1)).To(Succeed())
-				g.Expect(b.Post(2)).To(Succeed())
+				b.Post(1)
+				b.Post(2)
 
 				var examined []int
 
@@ -403,8 +403,8 @@ func TestQueryFromSubscriptionCallback(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		var snapshots [][]int
 
@@ -425,8 +425,8 @@ func TestQueryDoesNotWaitForOrAdvanceBlockedSubscriber(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		entered, release := make(chan struct{}), make(chan struct{})
 
@@ -457,8 +457,8 @@ func TestQueryDoesNotResumeErroredSubscriber(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		failure := errors.New("paused")
 
@@ -492,8 +492,8 @@ func TestQueryPredicatePanicPropagatesWithoutHoldingLocks(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(1)).To(Succeed())
-		g.Expect(b.Post(2)).To(Succeed())
+		b.Post(1)
+		b.Post(2)
 
 		failure := errors.New("predicate panic")
 
@@ -510,7 +510,7 @@ func TestQueryPredicatePanicPropagatesWithoutHoldingLocks(t *testing.T) {
 			})
 		}).To(PanicWith(failure))
 		g.Expect(examined).To(Equal([]int{1}))
-		g.Expect(b.Post(3)).To(Succeed())
+		b.Post(3)
 		openTestSource[int](b).Complete()
 		g.Expect(b.Query(func(int) bool { return true })).To(Equal([]int{1, 2, 3}))
 	})
@@ -521,7 +521,7 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
-		g.Expect(b.Post(0)).To(Succeed())
+		b.Post(0)
 		source := openTestSource[int](b)
 		drained := make(chan struct{})
 
@@ -538,7 +538,7 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 
 		var (
 			accepted      [4][]int
-			postErrors    [4]error
+			postPanics    [4]any
 			snapshots     [4][][]int
 			controlErrors [25]error
 			work          sync.WaitGroup
@@ -547,14 +547,11 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 			work.Go(func() {
 				<-start
 
+				defer func() { postPanics[i] = recover() }()
+
 				for j := range 25 {
 					value := i*25 + j + 1
-					if err := source.Post(value); err != nil {
-						postErrors[i] = err
-
-						return
-					}
-
+					source.Post(value)
 					accepted[i] = append(accepted[i], value)
 
 					select {
@@ -570,7 +567,8 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 				<-start
 
 				for range 25 {
-					snapshots[i] = append(snapshots[i],
+					snapshots[i] = append(
+						snapshots[i],
 						b.Query(func(int) bool { return true }),
 						b.All[int](),
 					)
@@ -599,7 +597,7 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 		work.Wait()
 		<-drained
 
-		g.Expect(postErrors).To(HaveEach(Or(Succeed(), MatchError(ErrSourceClosed))))
+		g.Expect(postPanics).To(HaveEach(Or(BeNil(), BeIdenticalTo(ErrSourceClosed))))
 
 		want := append([]int{0}, slices.Concat(accepted[:]...)...)
 		g.Expect(replay).To(ConsistOf(want))

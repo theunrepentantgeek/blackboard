@@ -49,18 +49,21 @@
 // Open[F](name) registers an independently owned Source[F] for that exact type
 // on the board. Names must be non-empty and unique for the type and board for
 // its lifetime; invalid or reused names return errors. Opening adds no history.
-// Source.Post returns nil when a fact is accepted. Source.Complete ends that
-// source successfully; Source.Cancel ends it without declaring success.
+// Source.Complete ends the source successfully; Source.Cancel ends it without
+// declaring success.
 // The first terminal call across all handle copies records its named boundary,
 // even for an empty lifetime. It does not affect other sources or discard facts.
 // Owners can defer source.Cancel() and call source.Complete() explicitly on
 // success. Fresh names can open after earlier sources close.
 //
-// Direct board.Post returns ErrSourcesOpen once any source for its exact type
-// has been registered, even after it closes. Before registration it appends
-// normally without creating a boundary. Source.Post returns
-// ErrSourceClosed after its source closes, even after another source opens.
-// Both errors match through errors.Is, and rejected posts append nothing.
+// Board and source Post methods have no result. Choose direct posting or named
+// sources for your application. Direct posting panics with ErrSourcesOpen once
+// any source for that exact type and board has been registered, even after all
+// sources close. Before registration it appends without creating a boundary.
+// Source.Post panics with ErrSourceClosed after completion or cancellation,
+// even after another source opens. Rejected posts append nothing. Stop and wait
+// for all producers using a source to finish posting before calling Complete or
+// Cancel.
 // Source registration, posting, and termination share one history synchronization
 // order and do not execute or wait for participant work. Other exact types and
 // boards remain independent. Operations on zero-value sources panic synchronously.

@@ -105,7 +105,7 @@ func TestHistoryConsumersRejectInvalidKindsWithoutHoldingLocks(t *testing.T) {
 				}
 				h.items[0].kind = itemKindFact
 				h.mu.Unlock()
-				g.Expect(b.Post(2)).To(Succeed())
+				b.Post(2)
 				g.Expect(read()).To(Equal([]int{1, 2}))
 			})
 		}
