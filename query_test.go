@@ -10,6 +10,77 @@ import (
 	. "github.com/onsi/gomega"
 )
 
+func TestAllPreservesAppendOrderAcrossSources(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	b := NewBlackBoard()
+
+	first := openTestSource[int](b)
+	g.Expect(first.Post(3)).To(Succeed())
+	g.Expect(first.Post(2)).To(Succeed())
+	first.Close()
+
+	second := openTestSource[int](b)
+	defer second.Close()
+
+	g.Expect(second.Post(3)).To(Succeed())
+	g.Expect(second.Post(0)).To(Succeed())
+
+	g.Expect(b.All[int]()).To(Equal([]int{3, 2, 3, 0}))
+}
+
+func TestAllSeparatesExactTypesAndBoards(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	first, second := NewBlackBoard(), NewBlackBoard()
+
+	g.Expect(first.Post("concrete")).To(Succeed())
+	g.Expect(first.Post[any]("interface")).To(Succeed())
+	g.Expect(first.Post[any](nil)).To(Succeed())
+	g.Expect(second.Post[any]("another cause")).To(Succeed())
+
+	g.Expect(first.All[any]()).To(Equal([]any{"interface", nil}))
+}
+
+func TestAllEmptyTypeRemainsOpen(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	b := NewBlackBoard()
+
+	g.Expect(b.All[int]()).To(BeEmpty())
+	g.Expect(b.Post(1)).To(Succeed())
+	g.Expect(b.All[int]()).To(Equal([]int{1}))
+}
+
+func TestAllResultStorageIsIndependent(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	value := new(int)
+	g.Expect(b.Post(value)).To(Succeed())
+
+	first, peer := b.All[*int](), b.All[*int]()
+	g.Expect(first).To(HaveLen(1))
+	g.Expect(first[0]).To(BeIdenticalTo(value))
+	first[0] = nil
+
+	g.Expect(peer).To(Equal([]*int{value}))
+	g.Expect(b.All[*int]()).To(Equal([]*int{value}))
+}
+
+func TestAllRejectsInvalidBoards(t *testing.T) {
+	t.Parallel()
+
+	for name, b := range map[string]*Blackboard{"nil": nil, "zero": {}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+
+			g.Expect(func() { b.All[int]() }).To(Panic())
+		})
+	}
+}
+
 func TestQueryFiltersInAppendOrder(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
@@ -496,7 +567,10 @@ func TestQueryConcurrentSnapshotsAreHistoryPrefixes(t *testing.T) {
 				<-start
 
 				for range 25 {
-					snapshots[i] = append(snapshots[i], b.Query(func(int) bool { return true }))
+					snapshots[i] = append(snapshots[i],
+						b.Query(func(int) bool { return true }),
+						b.All[int](),
+					)
 				}
 			})
 		}

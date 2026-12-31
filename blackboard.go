@@ -45,6 +45,18 @@ func (b *Blackboard) Post[F any](fact F) error {
 	return nil
 }
 
+// All returns a slice containing all retained facts of the exact type argument F
+// at the time of the snapshot, in append order with duplicates preserved across
+// source lifetimes. Completion boundaries are not returned.
+// The result has independent slice storage, but referenced data is not deep-copied.
+// Callers must synchronize mutation of shared referenced data.
+// All does not consume history or change subscription progress.
+// An invalid board panics synchronously.
+// All is safe for concurrent use with other board and subscription operations.
+func (b *Blackboard) All[F any]() []F {
+	return b.history[F]().snapshotFacts()
+}
+
 // Query returns matching retained entries of the exact type argument F,
 // preserving append order and duplicates across source lifetimes.
 // Completion boundaries are neither returned nor passed to predicate.
@@ -61,21 +73,7 @@ func (b *Blackboard) Query[F any](predicate func(F) bool) []F {
 		panic("blackboard: nil query predicate")
 	}
 
-	h := b.history[F]()
-	h.mu.Lock()
-
-	candidates := make([]F, 0, len(h.items))
-	for _, entry := range h.items {
-		switch entry.kind {
-		case itemKindFact:
-			candidates = append(candidates, entry.fact)
-		case itemKindCompletion:
-		default:
-			h.mu.Unlock()
-			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
-		}
-	}
-	h.mu.Unlock()
+	candidates := b.history[F]().snapshotFacts()
 
 	matches := candidates[:0]
 	for _, candidate := range candidates {
@@ -132,6 +130,24 @@ type history[F any] struct {
 	items         []item[F]
 	sourceNames   map[string]struct{}
 	subscriptions map[*subscriptionState[F]]struct{}
+}
+
+func (h *history[F]) snapshotFacts() []F {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
+	facts := make([]F, 0, len(h.items))
+	for _, entry := range h.items {
+		switch entry.kind {
+		case itemKindFact:
+			facts = append(facts, entry.fact)
+		case itemKindCompletion:
+		default:
+			panic(fmt.Sprintf("blackboard: invalid history item kind %q", entry.kind))
+		}
+	}
+
+	return facts
 }
 
 // append and signal require the history mutex.
