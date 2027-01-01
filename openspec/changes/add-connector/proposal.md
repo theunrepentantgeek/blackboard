@@ -28,4 +28,4 @@ A participant that publishes several fact types must open, retain, and close one
 - New public API in the root package: `Connector`, `OpenConnector`, `MustOpenConnector`, `Connector.Post`, `Connector.Connect`, `Connector.MustConnect`, `Connector.Complete`, and `Connector.Cancel`.
 - `Blackboard.Open` gains one new rejection (a connector-claimed name) using the existing `ErrSourceNameInUse`. Existing uses of independent sources remain valid, because no name is claimed unless a connector is opened.
 - Subscriptions are unchanged. Connector boundaries are ordinary named source boundaries, so `WhenComplete`, `WhenCancelled`, and `WhenAllSourcesComplete("<connector name>")` work as they do today.
-- No new dependencies.
+- Adds `github.com/rotisserie/eris` as a dependency, used to wrap errors with context.

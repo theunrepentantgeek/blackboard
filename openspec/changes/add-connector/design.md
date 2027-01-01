@@ -35,7 +35,7 @@ See proposal.md for motivation.
 
 ### Made while drafting (please review)
 
-8. **Reuse existing sentinel errors.** `ErrSourceNameEmpty` and `ErrSourceNameInUse` cover connector names and clashes, and `ErrSourceClosed` covers use after the connector ends. Errors are wrapped with `fmt.Errorf("...%w")` to include the name and, for clashes, the fact type. *Alternative:* a new `ErrNameClaimed`. I rejected it because callers already test `ErrSourceNameInUse` for "this name isn't available".
+8. **Reuse existing sentinel errors.** `ErrSourceNameEmpty` and `ErrSourceNameInUse` cover connector names and clashes, and `ErrSourceClosed` covers use after the connector ends. Errors are wrapped with `eris.Wrap(err, ...)` to include the name and, for clashes, the fact type. *Alternative:* a new `ErrNameClaimed`. I rejected it because callers already test `ErrSourceNameInUse` for "this name isn't available".
 9. **After a failure, the connector is cancelled and stays closed.** This follows from decision 5: once every owned source is cancelled, the connector cannot sensibly go on posting. Later `Post` panics with `ErrSourceClosed`.
 10. **`Connect[T]` on a closed connector returns `ErrSourceClosed`** rather than panicking, which is consistent with the error variant of the pair. `MustConnect` panics with it.
 11. **`Connect[T]` on a type already connected is a silent success.** This makes `Connect` safe to call defensively.
