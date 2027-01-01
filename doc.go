@@ -48,7 +48,8 @@
 //
 // Open[F](name) registers an independently owned Source[F] for that exact type
 // on the board. Names must be non-empty and unique for the type and board for
-// its lifetime; invalid or reused names return errors. Opening adds no history.
+// its lifetime, and must not be claimed by a connector. Opening adds no history
+// and returns an error for an empty or unavailable name.
 // Source.Complete ends the source successfully; Source.Cancel ends it without
 // declaring success.
 // The first terminal call across all handle copies records its named boundary,
@@ -67,6 +68,22 @@
 // Source registration, posting, and termination share one history synchronization
 // order and do not execute or wait for participant work. Other exact types and
 // boards remain independent. Operations on zero-value sources panic synchronously.
+//
+// OpenConnector(name) claims a name across all types on the board for its
+// lifetime, even after the Connector ends. Opening alone registers no sources.
+// Connector.Post creates a named source on first use of its exact type.
+// Connector.Connect[F] creates that source without appending a fact. Call
+// Connector.MustConnect[F] up front for each type a participant promises to
+// produce: types neither connected nor posted receive no boundary.
+// The first Connector.Complete or Connector.Cancel closes all connected sources
+// with that outcome, including connected types that have no facts.
+//
+// An existing standalone source does not prevent a claim. If it clashes with
+// a connector's source for the same type, the connector cancels its owned sources
+// before reporting ErrSourceNameInUse. Further posts or connects to a closed
+// connector report ErrSourceClosed. OpenConnector and Connect return errors;
+// MustOpenConnector, MustConnect and Connector.Post panic instead. A nil or
+// zero-value Connector panics synchronously.
 //
 // A subscription processes the complete history for its exact type argument,
 // then follows new contributions in that type's append order. Different types

@@ -83,6 +83,8 @@ lifecycle transitions described below. Keep handling errors from `Open`.
 - **Source outcomes:** `WhenComplete` and `WhenCancelled` report successful and
   canceled sources by name, including for empty lifetimes. Neither stops the
   subscription; `WhenAllSourcesComplete` waits for a chosen subset to succeed.
+- **Connectors:** one named participant can publish multiple fact types and end
+  all its typed sources together.
 - **Error isolation:** callback errors pause only the affected subscription by
   default. `OnError` can handle them and continue.
 
@@ -92,10 +94,14 @@ lifecycle transitions described below. Keep handling errors from `Open`.
 | --- | --- |
 | `blackboard.NewBlackBoard()` | Create an independent board. The zero value is invalid; do not copy a board. |
 | `board.Post(fact)` | Append before any source for the exact type is registered, without creating a boundary. An explicit type argument is supported. |
-| `board.Open[F](name)` | Register an independent named typed source, returning an error for an empty or reused name. Opening adds no history. |
+| `board.Open[F](name)` | Register an independent named typed source. Rejects empty names, names reused for the type, and connector claims. Opening adds no history. |
 | `source.Post(fact)` | Append through this source while it is open. |
 | `source.Complete()` | End this source successfully and record its named completion boundary. |
 | `source.Cancel()` | End this source without declaring success and record its named cancellation boundary. |
+| `board.OpenConnector(name)` / `board.MustOpenConnector(name)` | Claim a non-empty name across all fact types for the board's lifetime, without registering sources. The `Must` form panics on error. |
+| `connector.Post(fact)` | Append a fact, creating the connector's named source for that exact type on first use. |
+| `connector.Connect[F]()` / `connector.MustConnect[F]()` | Create the named source for `F` without posting a fact. Reconnecting is harmless while open. The `Must` form panics on error. |
+| `connector.Complete()` / `connector.Cancel()` | Record the chosen outcome for each connected type. Only the first call takes effect. |
 | `board.All[F]()` | Return a `[]F` snapshot of all retained facts of exact type `F`, in append order with duplicates preserved. |
 | `board.Query(predicate)` | Synchronously return matching retained entries of the predicate's exact type, in append order with duplicates preserved. |
 | `board.CreateIndex(keyFn)` | Create an independent `*Index` of the key function's exact fact type, keyed by its comparable result. |
@@ -129,6 +135,34 @@ The zero-value source is invalid.
 Names must be non-empty and cannot be reused for the same exact type and board,
 even after closure. Opening or ending a source does not execute or wait for
 participant work.
+
+Use a connector when one participant owns several typed sources:
+
+```go
+type Module struct{ Path string }
+type Diagnostic struct{ Message string }
+
+scanner := board.MustOpenConnector("scanner")
+defer scanner.Cancel()
+scanner.MustConnect[Module]()
+scanner.MustConnect[Diagnostic]()
+
+scanner.Post(Module{Path: "example.org/app"})
+scanner.Complete()
+```
+
+Call `MustConnect` up front for every type the participant promises to produce.
+Here `Diagnostic` gets a completion boundary named `scanner` even without a
+fact. Types neither connected nor posted get no boundary, so a subscriber
+waiting for that name on an unused type won't reach its milestone.
+
+A claim prevents future standalone opens of that name on the same board, but
+does not affect existing sources. If a standalone source already holds the
+name for a type, trying to use that type on the connector cancels its owned
+sources before reporting `ErrSourceNameInUse`. `Connect` returns the error;
+`Post` and `MustConnect` panic. After completion or cancellation, further
+posts or connects report `ErrSourceClosed` in the same way. The name stays
+claimed.
 
 Facts and boundaries share one append order within each exact type and board.
 With both outcome callbacks configured, a subscription receives **every**

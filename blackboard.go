@@ -17,6 +17,8 @@ var ErrSourcesOpen = errors.New("blackboard: fact type has registered sources")
 type Blackboard struct {
 	mu        sync.Mutex
 	histories map[reflect.Type]any
+	claimsMu  sync.RWMutex
+	claims    map[string]struct{}
 }
 
 // NewBlackBoard creates an empty, independent board.
@@ -87,16 +89,10 @@ func (b *Blackboard) Query[F any](predicate func(F) bool) []F {
 }
 
 func (b *Blackboard) history[F any]() *history[F] {
-	if b == nil {
-		panic("blackboard: nil Blackboard")
-	}
+	b.validate()
 
 	b.mu.Lock()
 	defer b.mu.Unlock()
-
-	if b.histories == nil {
-		panic("blackboard: use NewBlackBoard to construct a Blackboard")
-	}
 
 	key := reflect.TypeFor[F]()
 	if existing, ok := b.histories[key]; ok {
@@ -109,6 +105,16 @@ func (b *Blackboard) history[F any]() *history[F] {
 	b.histories[key] = h
 
 	return h
+}
+
+func (b *Blackboard) validate() {
+	if b == nil {
+		panic("blackboard: nil Blackboard")
+	}
+
+	if b.histories == nil {
+		panic("blackboard: use NewBlackBoard to construct a Blackboard")
+	}
 }
 
 type itemKind string

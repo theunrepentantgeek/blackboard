@@ -204,6 +204,38 @@ func ExampleAfterCancelation() {
 	// output closed: true
 }
 
+func ExampleConnector() {
+	type Module struct{ Path string }
+
+	type Diagnostic struct{ Message string }
+
+	board := blackboard.NewBlackBoard()
+	done := make(chan struct{}, 1)
+
+	participant := board.Subscribe(func(d Diagnostic) error {
+		fmt.Println(d.Message)
+
+		return nil
+	}, blackboard.WhenAllSourcesComplete(func() { done <- struct{}{} }, "scanner"))
+	defer participant.Cancel()
+
+	scanner := board.MustOpenConnector("scanner")
+	defer scanner.Cancel()
+
+	scanner.MustConnect[Module]()
+	scanner.MustConnect[Diagnostic]()
+	scanner.Post(Module{Path: "example.org/app"})
+	scanner.Complete()
+
+	<-done
+	fmt.Println(board.All[Module]()[0].Path)
+	fmt.Println("scanner finished with no diagnostics")
+
+	// Output:
+	// example.org/app
+	// scanner finished with no diagnostics
+}
+
 func ExampleBlackboard_Open() {
 	investigation := blackboard.NewBlackBoard()
 	outcomes := make(chan string, 1)
