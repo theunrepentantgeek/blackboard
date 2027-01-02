@@ -31,11 +31,11 @@ Operations on a nil or zero-value board SHALL panic synchronously rather than si
 
 ### Requirement: Typed posting
 
-The board SHALL expose `Post[F any](fact F) error`. A successful call SHALL return nil and append one fact under the exact Go type argument `F`. Repeated successful posts of an equal value SHALL remain separate entries. Posting SHALL use Go value-assignment semantics, without deep-copying referenced data.
+The board SHALL expose `Post[F any](fact F)` with no return value. A call that returns normally SHALL append one fact under the exact Go type argument `F`. Repeated successful posts of an equal value SHALL remain separate entries. Posting SHALL use Go value-assignment semantics, without deep-copying referenced data.
 
 #### Scenario: A posted fact is available after the call returns
 
-- **WHEN** `Post[F]` returns nil and a new subscription for `F` is created
+- **WHEN** `Post[F]` returns normally and a new subscription for `F` is created
 - **THEN** the posted fact is available for that subscription's historical delivery
 
 #### Scenario: Defined types remain distinct
@@ -96,9 +96,9 @@ The board SHALL support concurrent direct and source posting, source opening and
 
 #### Scenario: A post races with completion
 
-- **WHEN** `source.Post` overlaps `source.Complete` or `source.Cancel`
-- **THEN** the post either succeeds before termination or returns an error matching `ErrSourceClosed` without appending
-- **AND** an accepted fact precedes the terminal boundary
+- **WHEN** `source.Post` overlaps `source.Complete` or `source.Cancel` on the same source
+- **THEN** a post ordered before termination appends its fact before the terminal boundary and returns normally
+- **AND** a post ordered after termination panics with `ErrSourceClosed` on the posting goroutine without appending
 
 #### Scenario: Opening overlaps the final source closure
 
@@ -110,7 +110,7 @@ The board SHALL support concurrent direct and source posting, source opening and
 
 - **WHEN** a direct post overlaps opening or terminating a source of its exact type
 - **THEN** it succeeds only if no source has been registered at its position in the shared operation order
-- **AND** rejection returns an identifiable error without appending
+- **AND** a rejected post panics with `ErrSourcesOpen` on the posting goroutine without appending
 
 ### Requirement: Posting does not execute participant work
 
@@ -336,7 +336,7 @@ The board SHALL expose named source registration for the exact type `F` on that 
 
 ### Requirement: Typed posting through a source
 
-`Source[F]` SHALL expose `Post(fact F) error`. A successful post SHALL return nil and append one fact to its board's exact-type history using ordinary Go assignment, preserving duplicates and referenced data. Posting through a closed source SHALL return an error matching `ErrSourceClosed` through `errors.Is` and SHALL NOT append a fact.
+`Source[F]` SHALL expose `Post(fact F)` with no return value. A call that returns normally SHALL append one fact to its board's exact-type history using ordinary Go assignment, preserving duplicates and referenced data. Posting through a source closed by `Complete` or `Cancel` SHALL panic synchronously with the exported `ErrSourceClosed` value without appending a fact.
 
 #### Scenario: Sources share one fact history
 
@@ -351,7 +351,7 @@ The board SHALL expose named source registration for the exact type `F` on that 
 #### Scenario: Closed source posting fails even after reopening
 
 - **WHEN** a closed source posts a fact, including after another source for its type opens
-- **THEN** the call returns an error matching `ErrSourceClosed`
+- **THEN** the call panics on the calling goroutine with `ErrSourceClosed`
 - **AND** neither queries nor subscriptions receive the rejected fact
 
 ### Requirement: Source closure is permanent and idempotent
@@ -403,18 +403,18 @@ The first terminal operation on each source SHALL append exactly one named bound
 
 ### Requirement: Direct posting rejects registered sources
 
-Direct `board.Post[F]` SHALL fail without appending once any source for `F` has been successfully registered on that board, including after all sources close. Before the first registration, direct posting SHALL append normally and SHALL NOT record completion boundaries. Rejection SHALL return an error identifiable through `errors.Is`.
+Direct `board.Post[F]` SHALL panic synchronously with the exported `ErrSourcesOpen` value without appending once any source for `F` has been successfully registered on that board, including after all sources terminate. Before the first registration, direct posting SHALL append normally and SHALL NOT record completion or cancellation boundaries.
 
 #### Scenario: A direct post conflicts with an open source
 
 - **WHEN** an application calls `board.Post[F]` after a source for `F` has opened
-- **THEN** the call returns the identifiable direct-post rejection error
+- **THEN** the call panics on the calling goroutine with `ErrSourcesOpen`
 - **AND** no rejected fact is retained
 
 #### Scenario: Direct posting remains blocked after closure
 
-- **WHEN** all registered sources for `F` have closed and an application directly posts `F`
-- **THEN** the call returns the identifiable direct-post rejection error without appending
+- **WHEN** all registered sources for `F` have terminated and an application directly posts `F`
+- **THEN** the call panics on the calling goroutine with `ErrSourcesOpen` without appending
 
 #### Scenario: Other types and boards remain independent
 
