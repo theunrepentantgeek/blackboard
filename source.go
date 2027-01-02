@@ -54,10 +54,7 @@ func (b *Blackboard) Open[F any](name string) (Source[F], error) {
 		)
 	}
 
-	return b.history[F]().openSource(name)
-}
-
-func (h *history[F]) openSource(name string) (Source[F], error) {
+	h := b.history[F]()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
@@ -65,13 +62,20 @@ func (h *history[F]) openSource(name string) (Source[F], error) {
 		return Source[F]{}, ErrSourceNameInUse
 	}
 
+	b.standaloneNames.LoadOrStore(name, struct{}{})
+
+	return h.registerSource(name), nil
+}
+
+// registerSource requires the history mutex and a name not used in this history.
+func (h *history[F]) registerSource(name string) Source[F] {
 	if h.sourceNames == nil {
 		h.sourceNames = make(map[string]struct{})
 	}
 
 	h.sourceNames[name] = struct{}{}
 
-	return Source[F]{state: &sourceState[F]{history: h, name: name}}, nil
+	return Source[F]{state: &sourceState[F]{history: h, name: name}}
 }
 
 // Post appends a fact to the source's exact-type history using ordinary Go

@@ -28,8 +28,8 @@ type connectorSource interface {
 
 // OpenConnector claims name for the lifetime of the board without registering
 // any sources. It returns an error matching ErrSourceNameEmpty for an empty name
-// or ErrSourceNameInUse for a previously claimed name. Existing standalone
-// sources do not prevent a claim; a clash is reported when connecting their type.
+// or ErrSourceNameInUse for a name previously claimed or used by any standalone
+// source on this board, even if that source has ended.
 // An invalid board panics synchronously.
 func (b *Blackboard) OpenConnector(name string) (*Connector, error) {
 	b.validate()
@@ -43,6 +43,10 @@ func (b *Blackboard) OpenConnector(name string) (*Connector, error) {
 
 	if _, exists := b.claims[name]; exists {
 		return nil, eris.Wrapf(ErrSourceNameInUse, "open connector %q", name)
+	}
+
+	if _, exists := b.standaloneNames.Load(name); exists {
+		return nil, eris.Wrapf(ErrSourceNameInUse, "open connector %q: name used by a standalone source", name)
 	}
 
 	if b.claims == nil {
@@ -66,8 +70,7 @@ func (b *Blackboard) MustOpenConnector(name string) *Connector {
 
 // Post appends a fact to the history of its exact type T, creating the
 // connector's named source for T on first use. It panics with an error matching
-// ErrSourceClosed after termination or ErrSourceNameInUse on a source name
-// clash. A clash cancels the connector before Post panics.
+// ErrSourceClosed after termination.
 func (c *Connector) Post[T any](fact T) {
 	source, err := c.source[T]()
 	if err != nil {
@@ -80,8 +83,7 @@ func (c *Connector) Post[T any](fact T) {
 // Connect registers the connector's source for the exact type T without
 // appending a fact. If the type is already connected, it does nothing. Even
 // an empty connected source records a named boundary when the connector ends.
-// Connect returns an error matching ErrSourceClosed after termination or
-// ErrSourceNameInUse on a source name clash. A clash cancels the connector.
+// Connect returns an error matching ErrSourceClosed after termination.
 func (c *Connector) Connect[T any]() error {
 	_, err := c.source[T]()
 
@@ -125,12 +127,10 @@ func (c *Connector) source[T any]() (Source[T], error) {
 		return source.(Source[T]), nil //nolint:revive // The map key is the source's exact fact type.
 	}
 
-	source, err := c.board.history[T]().openSource(c.name)
-	if err != nil {
-		c.finishLocked(connectorSource.Cancel)
-
-		return Source[T]{}, eris.Wrapf(err, "connect source %q for %v", c.name, key)
-	}
+	h := c.board.history[T]()
+	h.mu.Lock()
+	source := h.registerSource(c.name)
+	h.mu.Unlock()
 
 	if c.sources == nil {
 		c.sources = make(map[reflect.Type]connectorSource)
@@ -148,10 +148,6 @@ func (c *Connector) finish(end func(connectorSource)) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	c.finishLocked(end)
-}
-
-func (c *Connector) finishLocked(end func(connectorSource)) {
 	if c.closed {
 		return
 	}

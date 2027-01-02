@@ -78,9 +78,8 @@
 // The first Connector.Complete or Connector.Cancel closes all connected sources
 // with that outcome, including connected types that have no facts.
 //
-// An existing standalone source does not prevent a claim. If it clashes with
-// a connector's source for the same type, the connector cancels its owned sources
-// before reporting ErrSourceNameInUse. Further posts or connects to a closed
+// OpenConnector rejects any name previously used by a standalone source on the
+// same board, even if that source ended. Further posts or connects to a closed
 // connector report ErrSourceClosed. OpenConnector and Connect return errors;
 // MustOpenConnector, MustConnect and Connector.Post panic instead. A nil or
 // zero-value Connector panics synchronously.

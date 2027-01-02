@@ -22,4 +22,4 @@ Source registration SHALL reject a name claimed by a connector on that board, fo
 #### Scenario: Registration races with a claim
 
 - **WHEN** a standalone registration of `scanner` for `F` overlaps `OpenConnector("scanner")` on one board
-- **THEN** either the registration is rejected, or it succeeds and the connector's later attempt to create an `F` source fails with an error matching `ErrSourceNameInUse`
+- **THEN** exactly one open succeeds and the other returns an error matching `ErrSourceNameInUse`

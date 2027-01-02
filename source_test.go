@@ -168,6 +168,7 @@ func TestClaimRacesStandaloneRegistration(t *testing.T) {
 			connector *Connector
 			source    Source[int]
 			openErr   error
+			claimErr  error
 			work      sync.WaitGroup
 		)
 
@@ -179,18 +180,20 @@ func TestClaimRacesStandaloneRegistration(t *testing.T) {
 		work.Go(func() {
 			<-start
 
-			connector = b.MustOpenConnector("scanner")
+			connector, claimErr = b.OpenConnector("scanner")
 		})
 		close(start)
 		work.Wait()
 
 		if openErr == nil {
-			g.Expect(connector.Connect[int]()).To(MatchError(ErrSourceNameInUse))
+			g.Expect(claimErr).To(MatchError(ErrSourceNameInUse))
+			g.Expect(connector).To(BeNil())
 			source.Post(1)
 			source.Complete()
 			g.Expect(b.All[int]()).To(Equal([]int{1}))
 		} else {
 			g.Expect(openErr).To(MatchError(ErrSourceNameInUse))
+			g.Expect(claimErr).To(Succeed())
 			g.Expect(connector.Connect[int]()).To(Succeed())
 			connector.Complete()
 		}

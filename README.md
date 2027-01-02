@@ -98,7 +98,7 @@ lifecycle transitions described below. Keep handling errors from `Open`.
 | `source.Post(fact)` | Append through this source while it is open. |
 | `source.Complete()` | End this source successfully and record its named completion boundary. |
 | `source.Cancel()` | End this source without declaring success and record its named cancellation boundary. |
-| `board.OpenConnector(name)` / `board.MustOpenConnector(name)` | Claim a non-empty name across all fact types for the board's lifetime, without registering sources. The `Must` form panics on error. |
+| `board.OpenConnector(name)` / `board.MustOpenConnector(name)` | Claim a non-empty, previously unused name across all fact types for the board's lifetime, without registering sources. The `Must` form panics on error. |
 | `connector.Post(fact)` | Append a fact, creating the connector's named source for that exact type on first use. |
 | `connector.Connect[F]()` / `connector.MustConnect[F]()` | Create the named source for `F` without posting a fact. Reconnecting is harmless while open. The `Must` form panics on error. |
 | `connector.Complete()` / `connector.Cancel()` | Record the chosen outcome for each connected type. Only the first call takes effect. |
@@ -156,13 +156,11 @@ Here `Diagnostic` gets a completion boundary named `scanner` even without a
 fact. Types neither connected nor posted get no boundary, so a subscriber
 waiting for that name on an unused type won't reach its milestone.
 
-A claim prevents future standalone opens of that name on the same board, but
-does not affect existing sources. If a standalone source already holds the
-name for a type, trying to use that type on the connector cancels its owned
-sources before reporting `ErrSourceNameInUse`. `Connect` returns the error;
-`Post` and `MustConnect` panic. After completion or cancellation, further
-posts or connects report `ErrSourceClosed` in the same way. The name stays
-claimed.
+`OpenConnector` returns an error matching `ErrSourceNameInUse` if any standalone
+source has ever used the name on this board, even if it ended. A successful claim
+prevents future standalone opens of that name on the same board and outlives the
+connector. After the connector completes or is canceled, `Connect` reports
+`ErrSourceClosed`; `Post` and `MustConnect` panic.
 
 Facts and boundaries share one append order within each exact type and board.
 With both outcome callbacks configured, a subscription receives **every**

@@ -15,10 +15,11 @@ var ErrSourcesOpen = errors.New("blackboard: fact type has registered sources")
 // Construct it with NewBlackBoard; the zero value and nil receiver are invalid.
 // A Blackboard must not be copied.
 type Blackboard struct {
-	mu        sync.Mutex
-	histories map[reflect.Type]any
-	claimsMu  sync.RWMutex
-	claims    map[string]struct{}
+	mu              sync.Mutex
+	histories       map[reflect.Type]any
+	claimsMu        sync.RWMutex
+	claims          map[string]struct{}
+	standaloneNames sync.Map
 }
 
 // NewBlackBoard creates an empty, independent board.

@@ -10,8 +10,7 @@ A participant that publishes several fact types must open, retain, and close one
 - Opening a connector claims its name for every fact type on the board, but creates no sources. Claims are kept in a new name registry on the board for the board's lifetime.
 - Add dual entry points. `OpenConnector(name) (*Connector, error)` and `MustOpenConnector(name) *Connector` open a connector, and `Connect[T]() error` and `MustConnect[T]()` create a source early. The `Must` variants panic with the error that the other variant would return.
 - `Complete()` and `Cancel()` on the connector end every source it has created, with the usual named boundaries. The first call wins and later calls have no effect.
-- If the connector fails to create a source, it first cancels every source it has already created. `Post[T]` and `MustConnect[T]` then panic, because the failure is a programming error, and `Connect[T]` returns the error.
-- Standalone `Open[F](name)` rejects names already claimed by a connector. A name that standalone sources already use for some types can still be claimed. A clash on those types is found when the connector creates a source for one of them.
+- `OpenConnector` rejects any name previously used by a standalone source on the board, even after that source ends. Standalone `Open[F](name)` rejects names already claimed by a connector. This prevents a standalone source's completion from satisfying a milestone waiting on the connector.
 
 ## Capabilities
 

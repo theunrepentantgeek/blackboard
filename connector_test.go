@@ -41,7 +41,7 @@ func TestOpenConnectorRejectsEmptyAndClaimedNames(t *testing.T) {
 	other.Complete()
 }
 
-func TestOpenConnectorAllowsExistingStandaloneSource(t *testing.T) {
+func TestOpenConnectorRejectsLiveStandaloneName(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)
 	b := NewBlackBoard()
@@ -52,10 +52,40 @@ func TestOpenConnectorAllowsExistingStandaloneSource(t *testing.T) {
 	defer source.Cancel()
 
 	connector, err := b.OpenConnector("scanner")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+	g.Expect(err.Error()).To(ContainSubstring("scanner"))
+	g.Expect(connector).To(BeNil())
+
+	other, err := b.Open[string]("scanner")
 	g.Expect(err).To(Succeed())
-	connector.Cancel()
+	other.Complete()
 	source.Post(1)
 	g.Expect(b.All[int]()).To(Equal([]int{1}))
+}
+
+func TestOpenConnectorRejectsHistoricalStandaloneName(t *testing.T) {
+	t.Parallel()
+
+	for name, finish := range map[string]func(Source[int]){
+		"completed": Source[int].Complete,
+		"canceled":  Source[int].Cancel,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := NewWithT(t)
+			b := NewBlackBoard()
+			source, err := b.Open[int]("scanner")
+			g.Expect(err).To(Succeed())
+			finish(source)
+
+			connector, err := b.OpenConnector("scanner")
+			g.Expect(err).To(MatchError(ErrSourceNameInUse))
+			g.Expect(connector).To(BeNil())
+			g.Expect(func() { b.MustOpenConnector("scanner") }).To(PanicWith(MatchError(ErrSourceNameInUse)))
+
+			NewBlackBoard().MustOpenConnector("scanner").Cancel()
+		})
+	}
 }
 
 func TestOpenConnectorConcurrentClaim(t *testing.T) {
@@ -255,48 +285,6 @@ func TestConnectorTerminalCallsRace(t *testing.T) {
 		g.Expect(b.history[string]().items).To(Equal([]item[string]{
 			{kind: intEvents[0].kind, sourceName: "scanner"},
 		}))
-	}
-}
-
-func TestConnectorClashCancelsOwnedSources(t *testing.T) {
-	t.Parallel()
-
-	for name, clash := range map[string]func(*Connector) any{
-		"post": func(c *Connector) any { return capturePanic(func() { c.Post("rejected") }) },
-		"connect": func(c *Connector) any {
-			return c.Connect[string]()
-		},
-		"must connect": func(c *Connector) any { return capturePanic(c.MustConnect[string]) },
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			g := NewWithT(t)
-			b := NewBlackBoard()
-
-			standalone, err := b.Open[string]("scanner")
-			g.Expect(err).To(Succeed())
-
-			defer standalone.Cancel()
-
-			connector := b.MustOpenConnector("scanner")
-			connector.Post(1)
-			connector.MustConnect[bool]()
-
-			clashErr, ok := clash(connector).(error)
-			g.Expect(ok).To(BeTrue())
-			g.Expect(clashErr).To(MatchError(ErrSourceNameInUse))
-			g.Expect(clashErr.Error()).To(And(ContainSubstring("scanner"), ContainSubstring("string")))
-			g.Expect(b.history[int]().items).To(Equal([]item[int]{
-				{kind: itemKindFact, fact: 1},
-				{kind: itemKindCancellation, sourceName: "scanner"},
-			}))
-			g.Expect(b.history[bool]().items).To(Equal([]item[bool]{
-				{kind: itemKindCancellation, sourceName: "scanner"},
-			}))
-			standalone.Post("accepted")
-			g.Expect(b.history[string]().items).To(Equal([]item[string]{{kind: itemKindFact, fact: "accepted"}}))
-			g.Expect(func() { connector.Post(2) }).To(PanicWith(MatchError(ErrSourceClosed)))
-		})
 	}
 }
 
