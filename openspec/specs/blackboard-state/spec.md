@@ -334,6 +334,30 @@ The board SHALL expose named source registration for the exact type `F` on that 
 - **WHEN** concurrent registrations request the same name for one board and exact type
 - **THEN** exactly one succeeds and all others are rejected
 
+### Requirement: Standalone sources reject connector-claimed names
+
+Source registration SHALL reject a name claimed by a connector on that board, for every exact type, including types the connector has not used and after the connector has ended. Rejection SHALL return an error matching `ErrSourceNameInUse` without registering a source or changing history. Names not claimed when registration occurs SHALL remain available under the existing uniqueness rules.
+
+#### Scenario: A connector has claimed the name
+
+- **WHEN** a connector named `scanner` has been opened on a board and a standalone source named `scanner` is registered for any exact type on that board
+- **THEN** registration returns an error matching `ErrSourceNameInUse` without changing history or source state
+
+#### Scenario: The claiming connector has ended
+
+- **WHEN** connector `scanner` has completed and a standalone source named `scanner` is registered on that board
+- **THEN** registration returns an error matching `ErrSourceNameInUse`
+
+#### Scenario: No connector is in use
+
+- **WHEN** no connector has been opened on a board
+- **THEN** source registration accepts and rejects names exactly as it did before connectors existed
+
+#### Scenario: Registration races with a claim
+
+- **WHEN** a standalone registration of `scanner` for `F` overlaps `OpenConnector("scanner")` on one board
+- **THEN** exactly one open succeeds and the other returns an error matching `ErrSourceNameInUse`
+
 ### Requirement: Typed posting through a source
 
 `Source[F]` SHALL expose `Post(fact F)` with no return value. A call that returns normally SHALL append one fact to its board's exact-type history using ordinary Go assignment, preserving duplicates and referenced data. Posting through a source closed by `Complete` or `Cancel` SHALL panic synchronously with the exported `ErrSourceClosed` value without appending a fact.
