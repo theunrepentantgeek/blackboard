@@ -128,6 +128,78 @@ func TestNamedSourceConcurrentRegistration(t *testing.T) {
 	g.Expect(successes).To(Equal(1))
 }
 
+func TestClaimRejectsStandaloneSources(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+	b := NewBlackBoard()
+	connector := b.MustOpenConnector("scanner")
+	g.Expect(connector.Connect[int]()).To(Succeed())
+
+	_, err := b.Open[int]("scanner")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+	g.Expect(err.Error()).To(ContainSubstring("scanner"))
+
+	_, err = b.Open[string]("scanner")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+	b.Post("still unregistered")
+	g.Expect(b.history[string]().items).To(Equal([]item[string]{
+		{kind: itemKindFact, fact: "still unregistered"},
+	}))
+
+	connector.Complete()
+
+	_, err = b.Open[bool]("scanner")
+	g.Expect(err).To(MatchError(ErrSourceNameInUse))
+
+	other, err := NewBlackBoard().Open[int]("scanner")
+	g.Expect(err).To(Succeed())
+	other.Complete()
+}
+
+func TestClaimRacesStandaloneRegistration(t *testing.T) {
+	t.Parallel()
+	g := NewWithT(t)
+
+	for range 32 {
+		b := NewBlackBoard()
+		start := make(chan struct{})
+
+		var (
+			connector *Connector
+			source    Source[int]
+			openErr   error
+			claimErr  error
+			work      sync.WaitGroup
+		)
+
+		work.Go(func() {
+			<-start
+
+			source, openErr = b.Open[int]("scanner")
+		})
+		work.Go(func() {
+			<-start
+
+			connector, claimErr = b.OpenConnector("scanner")
+		})
+		close(start)
+		work.Wait()
+
+		if openErr == nil {
+			g.Expect(claimErr).To(MatchError(ErrSourceNameInUse))
+			g.Expect(connector).To(BeNil())
+			source.Post(1)
+			source.Complete()
+			g.Expect(b.All[int]()).To(Equal([]int{1}))
+		} else {
+			g.Expect(openErr).To(MatchError(ErrSourceNameInUse))
+			g.Expect(claimErr).To(Succeed())
+			g.Expect(connector.Connect[int]()).To(Succeed())
+			connector.Complete()
+		}
+	}
+}
+
 func TestOpenPreservesExactTypeAndBoardIsolation(t *testing.T) {
 	t.Parallel()
 	g := NewWithT(t)

@@ -2,7 +2,10 @@ module github.com/theunrepentantgeek/blackboard
 
 go 1.27
 
-require github.com/onsi/gomega v1.44.0
+require (
+	github.com/onsi/gomega v1.44.0
+	github.com/rotisserie/eris v0.5.4
+)
 
 require (
 	github.com/google/go-cmp v0.7.0 // indirect

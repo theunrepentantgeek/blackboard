@@ -28,7 +28,7 @@ The board SHALL expose `OpenConnector(name string) (*Connector, error)`. A succe
 
 ### Requirement: Connector names are validated when opening
 
-`OpenConnector` SHALL return an error matching `ErrSourceNameEmpty` for an empty name and an error matching `ErrSourceNameInUse` for a name already claimed by a connector on that board, without claiming the name. An existing standalone source using the name for some fact type SHALL NOT cause the open to fail. Concurrent opens of one name on one board SHALL result in exactly one success.
+`OpenConnector` SHALL return an error matching `ErrSourceNameEmpty` for an empty name and an error matching `ErrSourceNameInUse` for a name already claimed by a connector or previously registered by a standalone source for any exact type on that board, without claiming the name or changing history. Standalone registrations prevent claims even after completion or cancellation. Concurrent connector opens of one available name on one board SHALL result in exactly one success.
 
 #### Scenario: A name is claimed twice
 
@@ -40,10 +40,10 @@ The board SHALL expose `OpenConnector(name string) (*Connector, error)`. A succe
 - **WHEN** `OpenConnector("")` is called
 - **THEN** it returns an error matching `ErrSourceNameEmpty` and no name is claimed
 
-#### Scenario: A standalone source already uses the name
+#### Scenario: A standalone source has used the name
 
-- **WHEN** a standalone source named `scanner` has been opened for fact type `Package` and `OpenConnector("scanner")` is then called
-- **THEN** the connector opens successfully
+- **WHEN** a standalone source named `scanner` has been opened for fact type `Package` and `OpenConnector("scanner")` is then called, whether the source is still open or has ended
+- **THEN** the call returns an error matching `ErrSourceNameInUse` and claims no name
 
 #### Scenario: Opens race for one name
 
@@ -61,7 +61,7 @@ The board SHALL expose `MustOpenConnector(name string) *Connector`. It SHALL beh
 
 #### Scenario: MustOpenConnector succeeds
 
-- **WHEN** `MustOpenConnector` is called with an unclaimed, non-empty name
+- **WHEN** `MustOpenConnector` is called with an unclaimed, non-empty name that no standalone source has used on the board
 - **THEN** it returns a usable connector
 
 ### Requirement: Connector posting creates sources on demand
@@ -103,31 +103,10 @@ The board SHALL expose `MustOpenConnector(name string) *Connector`. It SHALL beh
 
 `Connector` SHALL expose `MustConnect[T any]()`. It SHALL behave as `Connect[T]`, except that where `Connect[T]` would return an error, it SHALL panic with that error.
 
-#### Scenario: MustConnect hits a clash
+#### Scenario: MustConnect follows connector termination
 
-- **WHEN** a standalone source named `scanner` exists for `Package` and connector `scanner` calls `MustConnect[Package]()`
-- **THEN** the call panics with an error matching `ErrSourceNameInUse`
-
-### Requirement: Failing to create a source cancels the connector
-
-If the connector fails to create a source for `T`, it SHALL first cancel every source it has already created, recording their cancellation boundaries. The connector then ends, and no source is registered for `T`. `Connect[T]` SHALL then return the error. `Post[T]` and `MustConnect[T]` SHALL panic with it. The error SHALL match `ErrSourceNameInUse` and identify the name and type.
-
-#### Scenario: A post clashes with a standalone source
-
-- **WHEN** a standalone source named `scanner` exists for `Package`, and connector `scanner` has posted `Git` facts and then posts a `Package` fact
-- **THEN** the `Git` source records a cancellation boundary named `scanner`
-- **AND** the post panics with an error matching `ErrSourceNameInUse`, and no `Package` fact is appended
-
-#### Scenario: Connect reports a clash
-
-- **WHEN** connector `scanner` has connected `Git` and then `Connect[Package]()` clashes with a standalone source named `scanner`
-- **THEN** the `Git` source records a cancellation boundary named `scanner`
-- **AND** `Connect[Package]()` returns an error matching `ErrSourceNameInUse`
-
-#### Scenario: The connector is used after a failure
-
-- **WHEN** a connector has been canceled because creating a source failed
-- **THEN** later posts panic with an error matching `ErrSourceClosed`
+- **WHEN** `MustConnect[Package]()` is called after the connector has ended
+- **THEN** it panics with an error matching `ErrSourceClosed` without registering a source
 
 ### Requirement: Connector completion and cancellation end all its sources
 

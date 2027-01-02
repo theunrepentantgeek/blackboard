@@ -1,14 +1,20 @@
 package blackboard
 
-import "errors"
+import (
+	"errors"
+	"reflect"
 
-// ErrSourceClosed is the panic value for posting through a closed source.
+	"github.com/rotisserie/eris"
+)
+
+// ErrSourceClosed indicates posting through a closed source or using a closed
+// connector to post or connect.
 var ErrSourceClosed = errors.New("blackboard: source is closed")
 
-// ErrSourceNameEmpty is returned when opening a source without a name.
+// ErrSourceNameEmpty indicates an attempt to open a source or connector without a name.
 var ErrSourceNameEmpty = errors.New("blackboard: source name is empty")
 
-// ErrSourceNameInUse is returned when a source name has already been registered.
+// ErrSourceNameInUse indicates a clash with a registered source or connector claim.
 var ErrSourceNameInUse = errors.New("blackboard: source name is already registered")
 
 // Source is an independently owned producer for one exact type on one board.
@@ -26,30 +32,50 @@ type sourceState[F any] struct {
 
 // Open registers a named source for the exact type argument F without adding
 // history. Names must be non-empty and unique for that type and board for its
-// lifetime, including after closure. It returns ErrSourceNameEmpty or
-// ErrSourceNameInUse without registering a source on invalid input.
+// lifetime, including after closure, and must not be claimed by a connector.
+// It returns an error matching ErrSourceNameEmpty or ErrSourceNameInUse without
+// registering a source on invalid input.
 // Fresh names can open after earlier sources close; retained history is preserved.
 // Open is safe concurrently and does not wait for subscription work.
 func (b *Blackboard) Open[F any](name string) (Source[F], error) {
-	h := b.history[F]()
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	b.validate()
 
 	if name == "" {
 		return Source[F]{}, ErrSourceNameEmpty
 	}
 
+	// Keep the claim check and registration ordered with OpenConnector.
+	b.claimsMu.RLock()
+	defer b.claimsMu.RUnlock()
+
+	if _, exists := b.claims[name]; exists {
+		return Source[F]{}, eris.Wrapf(
+			ErrSourceNameInUse, "open source %q for %v: name claimed by a connector", name, reflect.TypeFor[F](),
+		)
+	}
+
+	h := b.history[F]()
+	h.mu.Lock()
+	defer h.mu.Unlock()
+
 	if _, exists := h.sourceNames[name]; exists {
 		return Source[F]{}, ErrSourceNameInUse
 	}
 
+	b.standaloneNames.LoadOrStore(name, struct{}{})
+
+	return h.registerSource(name), nil
+}
+
+// registerSource requires the history mutex and a name not used in this history.
+func (h *history[F]) registerSource(name string) Source[F] {
 	if h.sourceNames == nil {
 		h.sourceNames = make(map[string]struct{})
 	}
 
 	h.sourceNames[name] = struct{}{}
 
-	return Source[F]{state: &sourceState[F]{history: h, name: name}}, nil
+	return Source[F]{state: &sourceState[F]{history: h, name: name}}
 }
 
 // Post appends a fact to the source's exact-type history using ordinary Go
