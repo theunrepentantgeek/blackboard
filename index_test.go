@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 
@@ -367,6 +368,169 @@ func TestIndexKeyFunctionDoesNotHoldHistoryLock(t *testing.T) {
 	})
 }
 
+func TestConcurrentIndexesCanConsultEachOther(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		b.Post(indexedClue{ID: "a", Note: "x"})
+
+		byIDEntered, byNoteEntered := make(chan struct{}), make(chan struct{})
+
+		var byIDStarted, byNoteStarted atomic.Bool
+
+		var byID, byNote *Index[indexedClue, string]
+
+		byID = b.CreateIndex(func(clue indexedClue) string {
+			if byIDStarted.CompareAndSwap(false, true) {
+				close(byIDEntered)
+				<-byNoteEntered
+				byNote.Lookup("x")
+			}
+
+			return clue.ID
+		})
+		byNote = b.CreateIndex(func(clue indexedClue) string {
+			if byNoteStarted.CompareAndSwap(false, true) {
+				close(byNoteEntered)
+				<-byIDEntered
+				byID.Lookup("a")
+			}
+
+			return clue.Note
+		})
+
+		ids, notes := make(chan []indexedClue, 1), make(chan []indexedClue, 1)
+		go func() { ids <- byID.Lookup("a") }()
+		go func() { notes <- byNote.Lookup("x") }()
+
+		synctest.Wait()
+
+		select {
+		case got := <-ids:
+			g.Expect(got).To(Equal([]indexedClue{{ID: "a", Note: "x"}}))
+		default:
+			t.Error("ID lookup did not complete")
+		}
+
+		select {
+		case got := <-notes:
+			g.Expect(got).To(Equal([]indexedClue{{ID: "a", Note: "x"}}))
+		default:
+			t.Error("note lookup did not complete")
+		}
+	})
+}
+
+func TestIndexConcurrentCatchUpReusesCommittedFacts(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		source := openTestSource[indexedClue](b)
+		source.Post(indexedClue{ID: "a", Note: "first"})
+		source.Complete()
+
+		later := openTestSource[indexedClue](b)
+		later.Post(indexedClue{ID: "a", Note: "first"})
+		later.Cancel()
+
+		entered, release := make(chan struct{}), make(chan struct{})
+
+		var calls atomic.Int32
+
+		index := b.CreateIndex(func(clue indexedClue) string {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+			}
+
+			return clue.ID
+		})
+
+		first, second := make(chan []indexedClue, 1), make(chan []indexedClue, 1)
+		go func() { first <- index.Lookup("a") }()
+
+		<-entered
+
+		go func() { second <- index.Lookup("a") }()
+
+		synctest.Wait()
+
+		want := []indexedClue{{ID: "a", Note: "first"}, {ID: "a", Note: "first"}}
+		g.Expect(<-second).To(Equal(want))
+		close(release)
+		g.Expect(<-first).To(Equal(want))
+		g.Expect(index.Lookup("a")).To(Equal(want))
+		g.Expect(calls.Load()).To(Equal(int32(3)))
+	})
+}
+
+func TestIndexEarlierSnapshotExcludesLaterCommittedMatches(t *testing.T) {
+	t.Parallel()
+
+	for _, useGetByKey := range []bool{false, true} {
+		name := "Lookup"
+		if useGetByKey {
+			name = "GetByKey"
+		}
+
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			synctest.Test(t, func(t *testing.T) {
+				g := NewWithT(t)
+				b := NewBlackBoard()
+				b.Post(indexedClue{ID: "a", Note: "first"})
+
+				entered, release := make(chan struct{}), make(chan struct{})
+
+				var calls atomic.Int32
+
+				index := b.CreateIndex(func(clue indexedClue) string {
+					if calls.Add(1) == 1 {
+						close(entered)
+						<-release
+					}
+
+					return clue.ID
+				})
+
+				type result struct {
+					matches []indexedClue
+					ok      bool
+				}
+
+				earlier := make(chan result, 1)
+
+				go func() {
+					if useGetByKey {
+						fact, ok := index.GetByKey("a")
+						earlier <- result{matches: []indexedClue{fact}, ok: ok}
+					} else {
+						earlier <- result{matches: index.Lookup("a")}
+					}
+				}()
+
+				<-entered
+				b.Post(indexedClue{ID: "a", Note: "later"})
+				g.Expect(index.Lookup("a")).To(Equal([]indexedClue{
+					{ID: "a", Note: "first"}, {ID: "a", Note: "later"},
+				}))
+				_, ok := index.GetByKey("a")
+				g.Expect(ok).To(BeFalse())
+				close(release)
+
+				got := <-earlier
+				g.Expect(got.matches).To(Equal([]indexedClue{{ID: "a", Note: "first"}}))
+
+				if useGetByKey {
+					g.Expect(got.ok).To(BeTrue())
+				}
+			})
+		})
+	}
+}
+
 func TestIndexDoesNotWaitForBlockedSubscriber(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
@@ -432,6 +596,48 @@ func TestIndexRecoversFromKeyFunctionPanic(t *testing.T) {
 	g.Expect(extracted).To(Equal([]string{"1", "2", "2", "3", "4"}))
 	g.Expect(index.Lookup("a")).To(HaveLen(4))
 	g.Expect(extracted).To(Equal([]string{"1", "2", "2", "3", "4"}))
+}
+
+func TestIndexConcurrentCommitSurvivesKeyFunctionPanic(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		g := NewWithT(t)
+		b := NewBlackBoard()
+		b.Post(indexedClue{ID: "a", Note: "first"})
+
+		entered, release := make(chan struct{}), make(chan struct{})
+		failure := errors.New("key panic")
+
+		var calls atomic.Int32
+
+		index := b.CreateIndex(func(clue indexedClue) string {
+			if calls.Add(1) == 1 {
+				close(entered)
+				<-release
+				panic(failure)
+			}
+
+			return clue.ID
+		})
+
+		panicked := make(chan any, 1)
+
+		go func() {
+			defer func() { panicked <- recover() }()
+
+			index.Lookup("a")
+		}()
+
+		<-entered
+
+		want := []indexedClue{{ID: "a", Note: "first"}}
+		g.Expect(index.Lookup("a")).To(Equal(want))
+		close(release)
+
+		g.Expect(<-panicked).To(Equal(failure))
+		g.Expect(index.Lookup("a")).To(Equal(want))
+		g.Expect(calls.Load()).To(Equal(int32(2)))
+	})
 }
 
 func TestIndexRecoversFromMapKeyPanic(t *testing.T) {

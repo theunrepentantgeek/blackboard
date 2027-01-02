@@ -194,15 +194,19 @@ create an index once and share the pointer; copies of the pointer share its
 progress, but never copy the `Index` value. Creating an index for a single lookup
 is an antipattern: use `Query` instead. The board does not track indexes; drop
 every pointer to release one. Creating an index does not call the key function.
-Instead, each `Lookup` or `GetByKey` catches up: it copies facts retained since
-the previous call under the history lock, then calls the key function once per
-new fact on the caller's goroutine, outside library locks. Posts, queries,
-sources, and subscriptions do not wait for key extraction, but calls through one
-index are serialized and the key function must not use the same index.
+Instead, each `Lookup` or `GetByKey` catches up to a history snapshot, calling
+the key function on the caller's goroutine outside library locks and reusing
+committed progress. Posts, queries, sources, subscriptions, and other lookups do
+not wait for key extraction. Concurrent lookups may invoke the same key
+function concurrently and may extract an in-flight fact more than once; callers
+must synchronize callback state and tolerate repeated side effects. Nested
+lookups are supported when key-function dependencies terminate; the library
+does not detect recursive cycles.
 
-Each lookup includes every fact accepted before it began and excludes later
-posts. An empty result or a `false` from `GetByKey` describes only that snapshot,
-not producer completion; use source boundaries to learn when producers finish.
+Each lookup includes every fact accepted before it began and excludes posts
+accepted after its snapshot. An empty result or a `false` from `GetByKey`
+describes only that snapshot, not producer completion; use source boundaries to
+learn when producers finish.
 `GetByKey` also returns `false` for multiple matches, including identical
 duplicate posts; use `Lookup` to tell the cases apart.
 

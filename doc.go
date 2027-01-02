@@ -30,13 +30,15 @@
 // no reference to indexes and nothing needs cancelling, but every index retains
 // its own map of facts in addition to the board's history.
 //
-// Indexes catch up on demand. Each lookup copies the unindexed suffix of history
-// under the history lock, then runs the key function on the caller's goroutine
-// outside library locks, once per newly indexed fact. Lookups through one index
-// are serialized; the key function must not use the same index. A lookup sees
-// every fact accepted before it began and excludes later posts, including posts
-// made by the key function. An empty result only describes that snapshot: it is
-// not producer completion, and a later lookup can find a newly posted fact.
+// Indexes catch up on demand. Each lookup captures a history snapshot, then runs
+// the key function on the caller's goroutine outside library locks. Concurrent
+// lookups can invoke the same key function concurrently and more than once for
+// an in-flight fact; callers must synchronize callback state and tolerate
+// repeated side effects. Nested lookup dependencies must terminate; the library
+// does not detect recursive cycles. A lookup includes facts accepted before it
+// began and excludes posts made after its snapshot, including posts made by the
+// key function. An empty result only describes that snapshot: it is not producer
+// completion, and a later lookup can find a newly posted fact.
 // Key function panics propagate; facts indexed before the panic remain indexed
 // and a later lookup retries the failed fact.
 //
