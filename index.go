@@ -90,9 +90,15 @@ func (i *Index[F, K]) Lookup(key K) []F {
 // use Lookup to distinguish those cases. GetByKey otherwise behaves as Lookup.
 func (i *Index[F, K]) GetByKey(key K) (F, bool) {
 	i.validate()
+	end := i.catchUp()
 
-	if matches := i.lookupSnapshot(key); len(matches) == 1 {
-		return matches[0], true
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	entries := i.entries[key]
+	if len(entries) > 0 && entries[0].position < end &&
+		(len(entries) == 1 || entries[1].position >= end) {
+		return entries[0].fact, true
 	}
 
 	var zero F
@@ -111,6 +117,30 @@ func (i *Index[F, K]) validate() {
 }
 
 func (i *Index[F, K]) lookupSnapshot(key K) []F {
+	end := i.catchUp()
+
+	i.mu.Lock()
+	defer i.mu.Unlock()
+
+	entries := i.entries[key]
+	if len(entries) == 0 {
+		return nil
+	}
+
+	matches := make([]F, 0, len(entries))
+
+	for _, entry := range entries {
+		if entry.position >= end {
+			break
+		}
+
+		matches = append(matches, entry.fact)
+	}
+
+	return matches
+}
+
+func (i *Index[F, K]) catchUp() int {
 	start, pending := i.pending()
 	end := start + len(pending)
 
@@ -136,25 +166,7 @@ func (i *Index[F, K]) lookupSnapshot(key K) []F {
 		}
 	}
 
-	i.mu.Lock()
-	defer i.mu.Unlock()
-
-	entries := i.entries[key]
-	if len(entries) == 0 {
-		return nil
-	}
-
-	matches := make([]F, 0, len(entries))
-
-	for _, entry := range entries {
-		if entry.position >= end {
-			break
-		}
-
-		matches = append(matches, entry.fact)
-	}
-
-	return matches
+	return end
 }
 
 func (i *Index[F, K]) pending() (int, []item[F]) {

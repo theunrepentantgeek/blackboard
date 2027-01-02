@@ -1,12 +1,16 @@
 package blackboard
 
 import (
+	"context"
 	"errors"
 	"math"
+	"os"
+	"os/exec"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	. "github.com/onsi/gomega"
 )
@@ -187,6 +191,28 @@ func TestIndexGetByKeyRequiresExactlyOneMatch(t *testing.T) {
 
 	g.Expect(index.Lookup("twice")).To(HaveLen(2))
 	g.Expect(index.Lookup("missing")).To(BeEmpty())
+}
+
+//nolint:paralleltest // Allocation counts must exclude parallel tests.
+func TestIndexGetByKeyDoesNotCopyDuplicateMatches(t *testing.T) {
+	g := NewWithT(t)
+	b := NewBlackBoard()
+
+	for range 100 {
+		b.Post(1)
+	}
+
+	index := b.CreateIndex(func(value int) int { return value })
+	_, ok := index.GetByKey(1)
+	g.Expect(ok).To(BeFalse())
+
+	allocations := testing.AllocsPerRun(10, func() {
+		_, found := index.GetByKey(1)
+		if found {
+			t.Fatal("duplicate key unexpectedly returned a fact")
+		}
+	})
+	g.Expect(allocations).To(BeZero())
 }
 
 func TestIndexIncludesNilAndZeroFacts(t *testing.T) {
@@ -370,6 +396,11 @@ func TestIndexKeyFunctionDoesNotHoldHistoryLock(t *testing.T) {
 
 func TestConcurrentIndexesCanConsultEachOther(t *testing.T) {
 	t.Parallel()
+
+	if runIsolatedIndexTest(t) {
+		return
+	}
+
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -424,6 +455,11 @@ func TestConcurrentIndexesCanConsultEachOther(t *testing.T) {
 
 func TestIndexConcurrentCatchUpReusesCommittedFacts(t *testing.T) {
 	t.Parallel()
+
+	if runIsolatedIndexTest(t) {
+		return
+	}
+
 	synctest.Test(t, func(t *testing.T) {
 		g := NewWithT(t)
 		b := NewBlackBoard()
@@ -464,6 +500,33 @@ func TestIndexConcurrentCatchUpReusesCommittedFacts(t *testing.T) {
 		g.Expect(index.Lookup("a")).To(Equal(want))
 		g.Expect(calls.Load()).To(Equal(int32(3)))
 	})
+}
+
+func runIsolatedIndexTest(t *testing.T) bool {
+	t.Helper()
+
+	const childEnv = "BLACKBOARD_INDEX_TEST_CHILD"
+	if os.Getenv(childEnv) == t.Name() {
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	//nolint:gosec // Re-executes this test binary with its own test name.
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^"+t.Name()+"$", "-test.timeout=0")
+	cmd.Env = append(os.Environ(), childEnv+"="+t.Name())
+
+	output, err := cmd.CombinedOutput()
+	if ctx.Err() != nil {
+		t.Fatalf("index lookup did not complete before timeout: %s", output)
+	}
+
+	if err != nil {
+		t.Fatalf("isolated index test failed: %v\n%s", err, output)
+	}
+
+	return true
 }
 
 func TestIndexEarlierSnapshotExcludesLaterCommittedMatches(t *testing.T) {
